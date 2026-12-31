@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Supplier records: orders are kept apart when two suppliers use the same PO number, an invoice number
+  repeated on another order is flagged, and a Suppliers view totals findings and money in question.
+- Files are read by a background queue; `opsledger --worker` runs more readers.
+- PostgreSQL is supported besides SQLite (`--db postgresql://...`), tested on both.
+- A database from 0.6 or earlier is upgraded when opened.
+
 ## 0.6.0
 
 - Reads item tables that have no familiar header, accepting a reading only when quantity x price or the

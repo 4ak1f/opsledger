@@ -1,4 +1,5 @@
 DELIVERY NOTE
+Supplier: Greenline Safety Supplies
 Delivery Note No: DN-503
 PO Reference: PO-1003
 GLV-001 Safety gloves pair 200

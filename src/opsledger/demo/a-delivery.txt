@@ -1,4 +1,5 @@
 DELIVERY NOTE
+Supplier: Northfield Fasteners Ltd
 Delivery Note No: DN-501
 PO Reference: PO-1001
 BLT-010 Hex bolt M10 80

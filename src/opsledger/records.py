@@ -37,3 +37,4 @@ class Document:
     total: Decimal | None = None
     unread: tuple[Evidence, ...] = ()
     charges: tuple[Charge, ...] = ()
+    supplier: str = ""

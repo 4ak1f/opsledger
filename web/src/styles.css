@@ -65,3 +65,10 @@ pre { font-size: 12px; line-height: 1.7; padding: 8px 12px; background: var(--ra
   .totals { grid-template-columns: 1fr 1fr; gap: 12px; } .totals .risk { grid-column: 1 / -1; }
   .actions { flex-wrap: wrap; } .actions input { flex-basis: 100%; }
 }
+.views { display: flex; gap: 4px; margin-bottom: 16px; }
+.views button[aria-selected="true"] { background: var(--raised); font-weight: 600; }
+.orders button small { display: block; text-align: left; font-size: 12px; }
+.orders button { height: auto; min-height: 36px; }
+.supplier { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+.supplier label { color: var(--soft); font-size: 13px; }
+.orders button > span:first-child { text-align: left; }

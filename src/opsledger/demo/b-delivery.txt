@@ -1,4 +1,5 @@
 DELIVERY NOTE
+Supplier: Harbour Pumps and Hose
 Delivery Note No: DN-502
 PO Reference: PO-1002
 PMP-200 Centrifugal water pump 4

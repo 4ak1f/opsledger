@@ -9,9 +9,13 @@ export interface Line {
   sku: string; description: string; ordered: string; received: string; billed: string;
   agreed_price: string | null; billed_price: string | null;
 }
-export interface Doc { id: number; name: string; kind: "po" | "delivery" | "invoice"; number: string; lines: number }
+export interface Doc { id: number; name: string; kind: "po" | "delivery" | "invoice"; number: string; lines: number; supplier: string }
+export interface Supplier {
+  supplier: string; orders: number; orders_with_findings: number; open: number; at_risk: string;
+  findings: Record<string, number>;
+}
 export interface Order {
-  po: string; documents: Doc[]; lines: Line[]; links: Record<string, string>;
+  key: string; supplier: string; po: string; documents: Doc[]; lines: Line[]; links: Record<string, string>;
   issues: Issue[]; open: number; at_risk: string;
 }
 

@@ -15,6 +15,7 @@ const TITLES: Record<string, string> = {
   LINE_TOTAL: "Line amount does not add up",
   UNREAD_LINE: "Line could not be read",
   MISSING_DOCUMENT: "Document missing",
+  REPEATED_INVOICE: "Same invoice on another order",
 };
 const KINDS = { po: "Purchase order", delivery: "Delivery note", invoice: "Invoice" };
 const STAMPS: Record<Verdict, string> = { approve: "Approved", reject: "Rejected", query: "Queried" };
@@ -22,10 +23,11 @@ const STAMPS: Record<Verdict, string> = { approve: "Approved", reject: "Rejected
 const trim = (n: string) => String(Number(n));
 
 export function OrderView({ order, run }: { order: Order; run: Run }) {
-  const base = `/api/orders/${encodeURIComponent(order.po)}`;
+  const base = `/api/orders/${encodeURIComponent(order.key)}`;
   return (
     <article>
       <h2 className="mono">{order.po}</h2>
+      <SupplierName order={order} run={run} />
       <Comparison lines={order.lines} issues={order.issues} />
       {Object.entries(order.links).map(([billed, ordered]) => (
         <p className="linked" key={billed}>
@@ -56,6 +58,21 @@ export function OrderView({ order, run }: { order: Order; run: Run }) {
         ))}
       </ul>
     </article>
+  );
+}
+
+function SupplierName({ order, run }: { order: Order; run: Run }) {
+  const [name, setName] = useState(order.supplier);
+  const save = () =>
+    run(async () => {
+      for (const d of order.documents) await call(`/api/files/${d.id}`, "PATCH", { supplier: name });
+    });
+  return (
+    <form className="supplier" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <label htmlFor="supplier">Supplier</label>
+      <input id="supplier" value={name} maxLength={200} placeholder="Not stated on the documents" onChange={(e) => setName(e.target.value)} />
+      {name.trim() !== order.supplier && <button>Save</button>}
+    </form>
   );
 }
 

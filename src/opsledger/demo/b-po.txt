@@ -1,4 +1,5 @@
 PURCHASE ORDER
+Supplier: Harbour Pumps and Hose
 PO Number: PO-1002
 PMP-200 Centrifugal water pump 4 310.00
 HSE-050 Braided hose 25 mm 40 6.75

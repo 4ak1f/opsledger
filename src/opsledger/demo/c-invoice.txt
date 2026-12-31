@@ -1,4 +1,5 @@
 INVOICE
+Supplier: Greenline Safety Supplies
 Invoice Number: INV-9003
 PO Reference: PO-1003
 GLV-001 Safety gloves pair 200 1.40

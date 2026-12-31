@@ -2,8 +2,12 @@
 
 import csv
 import io
-from collections.abc import Awaitable, Callable
+import threading
+from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import asdict
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
@@ -14,9 +18,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .match import apply_links, at_risk, compare, match
+from .match import Issue, apply_links, at_risk, compare, cross_order_duplicates, match
 from .reader import ExtractError
-from .store import Store
+from .store import Order, Store, supplier_key
 
 MAX_BYTES = 5 * 1024 * 1024
 STATIC = Path(__file__).parent / "static"
@@ -34,9 +38,33 @@ class Link(BaseModel):
     po_sku: str
 
 
-def create_app(database: Path = Path("opsledger.db")) -> FastAPI:
-    app = FastAPI(title="OpsLedger")
+class Supplier(BaseModel):
+    supplier: str = Field(max_length=200)
+
+
+def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -> FastAPI:
+    """With work=False, queued files wait for a separate `opsledger --worker` process."""
     store = Store(database)
+    wake, stop = threading.Event(), threading.Event()
+
+    def worker() -> None:
+        while not stop.is_set():
+            if not store.work_one():
+                wake.wait(2)
+                wake.clear()
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        thread = threading.Thread(target=worker, daemon=True) if work else None
+        if thread:
+            thread.start()
+        yield
+        stop.set()
+        wake.set()
+        if thread:
+            thread.join(timeout=5)
+
+    app = FastAPI(title="OpsLedger", lifespan=lifespan)
 
     @app.middleware("http")
     async def same_origin(
@@ -53,14 +81,21 @@ def create_app(database: Path = Path("opsledger.db")) -> FastAPI:
 
     app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
 
-    def review(po: str) -> dict[str, Any]:
-        files = store.documents(po)
-        if not files:
-            raise HTTPException(404, "Unknown PO")
-        links = store.links(po)
+    def repeated() -> dict[str, list[Issue]]:
+        invoices = [
+            (order.key, file_id, supplier_key(document.supplier), document)
+            for order in store.orders()
+            for file_id, _, document in store.documents(order)
+            if document.kind == "invoice"
+        ]
+        return cross_order_duplicates(invoices)
+
+    def review(order: Order, repeats: dict[str, list[Issue]] | None = None) -> dict[str, Any]:
+        files = store.documents(order)
+        links = store.links(order.key)
         documents = apply_links([document for _, _, document in files], links)
-        found = match(documents)
-        latest = {entry["issue"]: entry for entry in store.history(po)}
+        found = match(documents) + (repeated() if repeats is None else repeats).get(order.key, [])
+        latest = {entry["issue"]: entry for entry in store.history(order.key)}
         issues: list[dict[str, Any]] = []
         for issue in found:
             made = latest.get(issue.key)
@@ -70,9 +105,12 @@ def create_app(database: Path = Path("opsledger.db")) -> FastAPI:
                 asdict(issue) | {"key": issue.key, "review": None if stale else made, "stale": stale}
             )
         return {
-            "po": po,
+            "key": order.key,
+            "po": order.po,
+            "supplier": order.supplier,
             "documents": [
-                {"id": i, "name": name, "kind": d.kind, "number": d.number, "lines": len(d.items)}
+                {"id": i, "name": name, "kind": d.kind, "number": d.number, "lines": len(d.items),
+                 "supplier": d.supplier}
                 for i, name, d in files
             ],
             "lines": [asdict(line) for line in compare(documents)],
@@ -86,20 +124,54 @@ def create_app(database: Path = Path("opsledger.db")) -> FastAPI:
             ),
         }
 
+    def reviewed() -> list[dict[str, Any]]:
+        repeats = repeated()
+        return [review(order, repeats) for order in store.orders()]
+
+    def known(key: str) -> Order:
+        order = store.order(key)
+        if not order:
+            raise HTTPException(404, "Unknown PO")
+        return order
+
+    async def received(file: UploadFile) -> tuple[str, bytes]:
+        data = await file.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise HTTPException(413, "File is larger than 5 MB")
+        return file.filename or "upload.txt", data
+
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
         return (STATIC / "index.html").read_text(encoding="utf-8")
 
     @app.post("/api/files")
     async def upload(file: UploadFile) -> dict[str, str]:
-        data = await file.read(MAX_BYTES + 1)
-        if len(data) > MAX_BYTES:
-            raise HTTPException(413, "File is larger than 5 MB")
+        name, data = await received(file)
         try:
-            document = store.add(file.filename or "upload.txt", data)
+            document = store.add(name, data)
         except ExtractError as error:
             raise HTTPException(422, str(error)) from error
         return {"kind": document.kind, "number": document.number, "po": document.po_number}
+
+    @app.post("/api/jobs", status_code=202)
+    async def queue(file: UploadFile) -> dict[str, int]:
+        """Read in the background, so a slow scan does not hold the request open."""
+        job_id = store.enqueue(*await received(file))
+        wake.set()
+        return {"id": job_id}
+
+    @app.get("/api/jobs/{job_id}")
+    def job(job_id: int) -> dict[str, Any]:
+        found = store.job(job_id)
+        if not found:
+            raise HTTPException(404, "No such job")
+        return found
+
+    @app.patch("/api/files/{file_id}")
+    def set_supplier(file_id: int, body: Supplier) -> dict[str, bool]:
+        if not store.set_supplier(file_id, body.supplier):
+            raise HTTPException(404, "No such file")
+        return {"saved": True}
 
     @app.get("/api/files/{file_id}")
     def original(file_id: int) -> Response:
@@ -124,44 +196,62 @@ def create_app(database: Path = Path("opsledger.db")) -> FastAPI:
 
     @app.get("/api/orders")
     def orders() -> list[dict[str, Any]]:
-        return [review(po) for po in store.orders()]
+        return reviewed()
 
-    @app.post("/api/orders/{po}/decisions")
-    def decide(po: str, body: Decision) -> dict[str, Any]:
-        messages = {issue["key"]: issue["message"] for issue in review(po)["issues"]}
+    @app.get("/api/suppliers")
+    def suppliers() -> list[dict[str, Any]]:
+        """What each supplier has billed and how often it needed a second look."""
+        rows: dict[str, dict[str, Any]] = {}
+        for order in reviewed():
+            row = rows.setdefault(supplier_key(order["supplier"]), {
+                "supplier": order["supplier"], "orders": 0, "orders_with_findings": 0,
+                "open": 0, "at_risk": Decimal(0), "findings": Counter(),
+            })
+            row["orders"] += 1
+            row["orders_with_findings"] += bool(order["issues"])
+            row["open"] += order["open"]
+            row["at_risk"] += order["at_risk"]
+            row["findings"].update(issue["code"] for issue in order["issues"])
+        return sorted(rows.values(), key=lambda r: (-r["at_risk"], -r["open"], r["supplier"]))
+
+    @app.post("/api/orders/{key}/decisions")
+    def decide(key: str, body: Decision) -> dict[str, Any]:
+        order = known(key)
+        messages = {issue["key"]: issue["message"] for issue in review(order)["issues"]}
         if body.issue not in messages:
             raise HTTPException(404, "No such issue on this PO")
-        store.decide(po, body.issue, body.decision, body.note, messages[body.issue])
-        return review(po)
+        store.decide(key, body.issue, body.decision, body.note, messages[body.issue])
+        return review(order)
 
-    @app.get("/api/orders/{po}/history")
-    def history(po: str) -> list[dict[str, str]]:
-        return store.history(po)
+    @app.get("/api/orders/{key}/history")
+    def history(key: str) -> list[dict[str, str]]:
+        return store.history(key)
 
-    @app.post("/api/orders/{po}/links")
-    def link(po: str, body: Link) -> dict[str, Any]:
-        rows = {line["sku"]: line for line in review(po)["lines"]}
+    @app.post("/api/orders/{key}/links")
+    def link(key: str, body: Link) -> dict[str, Any]:
+        order = known(key)
+        rows = {line["sku"]: line for line in review(order)["lines"]}
         billed, ordered = rows.get(body.billed_sku), rows.get(body.po_sku)
         if not billed or not billed["billed"] or not ordered or not ordered["ordered"]:
             raise HTTPException(422, "Link a billed item to an ordered item")
-        store.link(po, body.billed_sku, body.po_sku)
-        return review(po)
+        store.link(key, body.billed_sku, body.po_sku)
+        return review(order)
 
-    @app.delete("/api/orders/{po}/links/{billed_sku:path}")
-    def unlink(po: str, billed_sku: str) -> dict[str, Any]:
-        store.unlink(po, billed_sku)
-        return review(po)
+    @app.delete("/api/orders/{key}/links/{billed_sku:path}")
+    def unlink(key: str, billed_sku: str) -> dict[str, Any]:
+        store.unlink(key, billed_sku)
+        return review(known(key))
 
     @app.get("/api/export.csv", response_class=PlainTextResponse)
     def export() -> str:
         out = io.StringIO()
         writer = csv.writer(out)
-        writer.writerow(["po", "code", "message", "amount", "decision", "note"])
-        for po in store.orders():
-            for issue in review(po)["issues"]:
+        writer.writerow(["po", "supplier", "code", "message", "amount", "decision", "note"])
+        for order in reviewed():
+            for issue in order["issues"]:
                 made = issue["review"] or {}
-                row = [po, issue["code"], issue["message"], str(issue["amount"]),
-                       made.get("decision", ""), made.get("note", "")]
+                row = [order["po"], order["supplier"], issue["code"], issue["message"],
+                       str(issue["amount"]), made.get("decision", ""), made.get("note", "")]
                 # Stop spreadsheet programs from running cell text as a formula.
                 writer.writerow(["'" + c if c.startswith(("=", "+", "-", "@")) else c for c in row])
         return out.getvalue()

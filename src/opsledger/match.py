@@ -215,6 +215,27 @@ def match(documents: list[Document], price_tolerance: Decimal = CENT) -> list[Is
     return issues
 
 
+def cross_order_duplicates(invoices: list[tuple[str, int, str, Document]]) -> dict[str, list[Issue]]:
+    """The same supplier's invoice number filed under two orders.
+
+    Each entry is (order key, file id, normalised supplier, invoice). The later file carries the money.
+    """
+    seen: dict[tuple[str, str], tuple[str, Document]] = {}
+    issues: dict[str, list[Issue]] = defaultdict(list)
+    for order, _, supplier, invoice in sorted(invoices, key=lambda entry: entry[1]):
+        if not supplier:
+            continue
+        first_order, first = seen.setdefault((supplier, invoice.number), (order, invoice))
+        if first_order == order:
+            continue  # the same order is already covered
+        total = sum(map(_line_total, invoice.items), ZERO)
+        for here, there, money in ((order, first, total), (first_order, invoice, ZERO)):
+            message = f"Invoice {invoice.number} from this supplier is also filed under {there.po_number}"
+            key = f"{invoice.number}-{there.po_number}"
+            issues[here].append(Issue("REPEATED_INVOICE", key, message, (), money))
+    return issues
+
+
 def at_risk(issues: list[Issue]) -> Decimal:
     """Money that should be checked before paying. Overlapping reasons on one item count once."""
     per_item: dict[str, Decimal] = {}

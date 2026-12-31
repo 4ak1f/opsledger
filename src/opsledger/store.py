@@ -1,84 +1,241 @@
-"""SQLite storage. Uploaded files are kept as received; results are recomputed from them."""
+"""Storage on SQLite or PostgreSQL. Files are kept as received; results are recomputed from them.
 
-import sqlite3
-from contextlib import closing
-from pathlib import Path
-
-from .extract import Document, extract
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, po TEXT, name TEXT, data BLOB);
-CREATE TABLE IF NOT EXISTS decisions (po TEXT, issue TEXT, decision TEXT, note TEXT,
-  at TEXT DEFAULT CURRENT_TIMESTAMP, seen TEXT DEFAULT '');
-CREATE TABLE IF NOT EXISTS links (po TEXT, billed_sku TEXT, po_sku TEXT, PRIMARY KEY (po, billed_sku));
+The same tables hold the reading queue, so no separate message broker is needed. A job is claimed
+with a single conditional update, which is safe with several workers on either database.
 """
+
+import re
+import time
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    Float,
+    Integer,
+    LargeBinary,
+    MetaData,
+    String,
+    Table,
+    Text,
+    create_engine,
+    delete,
+    func,
+    insert,
+    inspect,
+    select,
+    text,
+    update,
+)
+
+from .extract import Document, ExtractError, extract
+
+metadata = MetaData()
+FILES = Table(
+    "files", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("po", String(200), index=True),
+    Column("name", String(500)),
+    Column("data", LargeBinary),
+    Column("supplier", String(300), server_default=""),
+)
+DECISIONS = Table(
+    "decisions", metadata,
+    Column("seq", BigInteger),
+    Column("po", String(500), index=True),
+    Column("issue", String(500)),
+    Column("decision", String(20)),
+    Column("note", Text),
+    Column("at", String(30)),
+    Column("seen", Text, server_default=""),
+)
+LINKS = Table(
+    "links", metadata,
+    Column("po", String(500), primary_key=True),
+    Column("billed_sku", String(500), primary_key=True),
+    Column("po_sku", String(500)),
+)
+JOBS = Table(
+    "jobs", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("name", String(500)),
+    Column("data", LargeBinary),
+    Column("status", String(10), index=True),
+    Column("detail", Text, server_default=""),
+    Column("claimed", Float),
+)
+# Columns added after the first release, with the SQL that adds them to an older database.
+ADDED = {("decisions", "seen"): "TEXT DEFAULT ''", ("decisions", "seq"): "BIGINT",
+         ("files", "supplier"): "VARCHAR(300) DEFAULT ''"}
+STUCK_AFTER = 600  # seconds before a job claimed by a worker that died is offered again
+COMPANY_WORDS = {"ltd", "limited", "inc", "incorporated", "llc", "llp", "pvt", "private", "co", "corp",
+                 "gmbh", "plc", "the"}
+
+
+def supplier_key(name: str) -> str:
+    """One supplier written slightly differently: 'Acme Traders Pvt. Ltd.' and 'ACME TRADERS'."""
+    words = re.findall(r"[^\W_]+", name.casefold())
+    return "-".join(w for w in words if w not in COMPANY_WORDS)
+
+
+@dataclass(frozen=True)
+class Order:
+    """The documents of one purchase order from one supplier."""
+
+    key: str
+    po: str
+    supplier: str
+    file_ids: tuple[int, ...]
+
+
+def database_url(where: str | Path) -> str:
+    text_value = str(where)
+    if "://" not in text_value:
+        return f"sqlite:///{Path(text_value).as_posix()}"
+    return text_value.replace("postgresql://", "postgresql+psycopg://", 1)
 
 
 class Store:
-    def __init__(self, path: Path) -> None:
-        self.path = path
+    def __init__(self, where: str | Path) -> None:
+        url = database_url(where)
+        options: dict[str, Any] = {"connect_args": {"timeout": 30}} if url.startswith("sqlite") else {}
+        self.engine = create_engine(url, **options)
+        metadata.create_all(self.engine)
+        self._upgrade()
         self._read: dict[int, Document] = {}  # reading a scan is slow, so keep the result
-        self._run(SCHEMA, script=True)
-        if "seen" not in {row["name"] for row in self._run("PRAGMA table_info(decisions)")}:
-            self._run("ALTER TABLE decisions ADD COLUMN seen TEXT DEFAULT ''")
 
-    def _run(self, sql: str, args: tuple[object, ...] = (), script: bool = False) -> list[sqlite3.Row]:
-        with closing(sqlite3.connect(self.path)) as connection:
-            connection.row_factory = sqlite3.Row
-            with connection:
-                if script:
-                    connection.executescript(sql)
-                    return []
-                return connection.execute(sql, args).fetchall()
+    def _upgrade(self) -> None:
+        existing = inspect(self.engine)
+        with self.engine.begin() as db:
+            for (table, column), kind in ADDED.items():
+                if column not in {c["name"] for c in existing.get_columns(table)}:
+                    db.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {kind}"))
+
+    def _all(self, query: Any) -> list[Any]:
+        with self.engine.connect() as db:
+            return list(db.execute(query))
+
+    def _change(self, statement: Any) -> Any:
+        with self.engine.begin() as db:
+            return db.execute(statement)
+
+    # Files and orders
 
     def add(self, name: str, data: bytes) -> Document:
         document = extract(name, data)
-        same = self._run("SELECT 1 FROM files WHERE name = ? AND data = ?", (name, data))
+        same = self._all(select(FILES.c.id).where(FILES.c.name == name, FILES.c.data == data))
         if not same:
-            sql = "INSERT INTO files (po, name, data) VALUES (?, ?, ?)"
-            self._run(sql, (document.po_number, name, data))
+            self._change(insert(FILES).values(
+                po=document.po_number, name=name, data=data, supplier=document.supplier
+            ))
         return document
 
-    def orders(self) -> list[str]:
-        return [row["po"] for row in self._run("SELECT DISTINCT po FROM files ORDER BY po")]
+    def orders(self) -> list[Order]:
+        """Group files by PO, and by supplier where two suppliers use the same PO number."""
+        columns = select(FILES.c.id, FILES.c.po, FILES.c.supplier).order_by(FILES.c.po, FILES.c.id)
+        by_po: dict[str, list[tuple[int, str]]] = {}
+        for row in self._all(columns):
+            by_po.setdefault(row.po, []).append((row.id, row.supplier or ""))
+        orders = []
+        for po, files in by_po.items():
+            names: dict[str, str] = {}
+            for _, name in files:
+                if supplier_key(name):
+                    names.setdefault(supplier_key(name), name)
+            if len(names) <= 1:
+                supplier = next(iter(names.values()), "")
+                orders.append(Order(po, po, supplier, tuple(i for i, _ in files)))
+                continue
+            for key in [*names, ""]:
+                ids = tuple(i for i, name in files if supplier_key(name) == key)
+                if ids:
+                    orders.append(Order(f"{po}~{key}", po, names.get(key, ""), ids))
+        return orders
 
-    def documents(self, po: str) -> list[tuple[int, str, Document]]:
+    def order(self, key: str) -> Order | None:
+        return next((o for o in self.orders() if o.key == key), None)
+
+    def documents(self, order: Order) -> list[tuple[int, str, Document]]:
         found = []
-        for row in self._run("SELECT id, name FROM files WHERE po = ? ORDER BY id", (po,)):
-            if row["id"] not in self._read:
-                data = self._run("SELECT data FROM files WHERE id = ?", (row["id"],))[0]["data"]
-                self._read[row["id"]] = extract(row["name"], data)
-            found.append((row["id"], row["name"], self._read[row["id"]]))
+        query = select(FILES.c.id, FILES.c.name, FILES.c.supplier).where(FILES.c.id.in_(order.file_ids))
+        for row in self._all(query.order_by(FILES.c.id)):
+            if row.id not in self._read:
+                data = self._all(select(FILES.c.data).where(FILES.c.id == row.id))[0].data
+                self._read[row.id] = extract(row.name, data)
+            found.append((row.id, row.name, replace(self._read[row.id], supplier=row.supplier or "")))
         return found
 
     def file(self, file_id: int) -> tuple[str, bytes] | None:
-        rows = self._run("SELECT name, data FROM files WHERE id = ?", (file_id,))
-        return (rows[0]["name"], rows[0]["data"]) if rows else None
+        rows = self._all(select(FILES.c.name, FILES.c.data).where(FILES.c.id == file_id))
+        return (rows[0].name, rows[0].data) if rows else None
+
+    def set_supplier(self, file_id: int, supplier: str) -> bool:
+        statement = update(FILES).where(FILES.c.id == file_id).values(supplier=supplier.strip())
+        return bool(self._change(statement).rowcount)
 
     def remove(self, file_id: int) -> bool:
-        if not self.file(file_id):
-            return False
-        self._run("DELETE FROM files WHERE id = ?", (file_id,))
         self._read.pop(file_id, None)
-        return True
+        return bool(self._change(delete(FILES).where(FILES.c.id == file_id)).rowcount)
 
-    def decide(self, po: str, issue: str, decision: str, note: str, seen: str) -> None:
-        self._run(
-            "INSERT INTO decisions (po, issue, decision, note, seen) VALUES (?, ?, ?, ?, ?)",
-            (po, issue, decision, note, seen),
-        )
+    # Decisions and links. An order that was split by supplier keeps what was recorded before.
 
-    def history(self, po: str) -> list[dict[str, str]]:
+    def decide(self, order: str, issue: str, decision: str, note: str, seen: str) -> None:
+        self._change(insert(DECISIONS).values(
+            seq=time.time_ns(), po=order, issue=issue, decision=decision, note=note, seen=seen,
+            at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
+        ))
+
+    def history(self, order: str) -> list[dict[str, str]]:
         """Every decision ever made, oldest first. Nothing is overwritten."""
-        sql = "SELECT issue, decision, note, at, seen FROM decisions WHERE po = ? ORDER BY rowid"
-        return [dict(row) for row in self._run(sql, (po,))]
+        c = DECISIONS.c
+        query = select(c.issue, c.decision, c.note, c.at, c.seen).where(
+            c.po.in_([order, order.split("~")[0]])
+        ).order_by(func.coalesce(c.seq, 0), c.at)
+        return [dict(row._mapping) for row in self._all(query)]
 
-    def link(self, po: str, billed_sku: str, po_sku: str) -> None:
-        self._run("INSERT OR REPLACE INTO links VALUES (?, ?, ?)", (po, billed_sku, po_sku))
+    def link(self, order: str, billed_sku: str, po_sku: str) -> None:
+        self.unlink(order, billed_sku)
+        self._change(insert(LINKS).values(po=order, billed_sku=billed_sku, po_sku=po_sku))
 
-    def unlink(self, po: str, billed_sku: str) -> None:
-        self._run("DELETE FROM links WHERE po = ? AND billed_sku = ?", (po, billed_sku))
+    def unlink(self, order: str, billed_sku: str) -> None:
+        keys = [order, order.split("~")[0]]
+        self._change(delete(LINKS).where(LINKS.c.po.in_(keys), LINKS.c.billed_sku == billed_sku))
 
-    def links(self, po: str) -> dict[str, str]:
-        rows = self._run("SELECT billed_sku, po_sku FROM links WHERE po = ?", (po,))
-        return {row["billed_sku"]: row["po_sku"] for row in rows}
+    def links(self, order: str) -> dict[str, str]:
+        query = select(LINKS).where(LINKS.c.po.in_([order, order.split("~")[0]])).order_by(LINKS.c.po)
+        return {row.billed_sku: row.po_sku for row in self._all(query)}
+
+    # The reading queue
+
+    def enqueue(self, name: str, data: bytes) -> int:
+        statement = insert(JOBS).values(name=name, data=data, status="queued", detail="")
+        return int(self._change(statement).inserted_primary_key[0])
+
+    def job(self, job_id: int) -> dict[str, Any] | None:
+        c = JOBS.c
+        rows = self._all(select(c.id, c.name, c.status, c.detail).where(c.id == job_id))
+        return dict(rows[0]._mapping) if rows else None
+
+    def work_one(self) -> bool:
+        """Read the oldest waiting file. False when there is nothing to do."""
+        c = JOBS.c
+        self._change(update(JOBS).where(c.status == "working", c.claimed < time.time() - STUCK_AFTER)
+                     .values(status="queued"))
+        for row in self._all(select(c.id).where(c.status == "queued").order_by(c.id).limit(5)):
+            claim = update(JOBS).where(c.id == row.id, c.status == "queued")
+            if not self._change(claim.values(status="working", claimed=time.time())).rowcount:
+                continue  # another worker took it
+            job = self._all(select(c.name, c.data).where(c.id == row.id))[0]
+            try:
+                document = self.add(job.name, job.data)
+                values = {"status": "done", "detail": document.po_number, "data": b""}
+            except ExtractError as error:
+                values = {"status": "failed", "detail": str(error), "data": b""}
+            except Exception as error:  # one bad file must not stop the queue
+                values = {"status": "failed", "detail": f"{job.name}: {type(error).__name__}", "data": b""}
+            self._change(update(JOBS).where(c.id == row.id).values(**values))
+            return True
+        return False

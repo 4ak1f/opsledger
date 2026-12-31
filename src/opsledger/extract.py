@@ -51,13 +51,19 @@ TOTALS = (
     (2, r"total amount due|total due|amount due"),
     (3, r"balance due"),
 )
+# Only a labelled supplier is taken. A letterhead is not guessed at; a person can fill it in.
+SUPPLIER_RE = re.compile(
+    r"\b(?:supplier|vendor|seller)(?:\s+name)?\s*:\s*(.+?)(?=\s+[A-Za-z][A-Za-z ]{0,15}:|$)", re.I
+)
 CHARGE_RE = re.compile(r"^(tax|sales tax|vat|gst|cgst|sgst|igst|shipping|freight|discount)\b", re.I)
 SUBTOTAL_RE = re.compile(r"^(sub ?-?total|total ht)\b", re.I)
 # A charge ends in an amount with two decimals, which keeps tax registration numbers out.
 MONEY_END_RE = re.compile(r"[.,]\d{2}\s*(?:[€£₹]|EUR|USD|INR)?$")
 PERCENT_RE = re.compile(r"\d+(?:[.,]\d+)?\s*%")
 SECTION_RE = re.compile(r"^-{2,}.*-{2,}$")
-IGNORE_RE = re.compile(r"^(?:(?:Date|Supplier|Buyer)\s*:.*|SKU\s+Description\s+.*|[-=_ ]+)$", re.I)
+IGNORE_RE = re.compile(
+    r"^(?:(?:Date|Supplier|Vendor|Seller|Buyer)\s*:.*|SKU\s+Description\s+.*|[-=_ ]+)$", re.I
+)
 
 
 AGREED = r"contract|orders?|order confirmation|confirmation contract|insertion order"
@@ -145,6 +151,10 @@ def _closer(
     if best and (not items or gap(best) < gap(items)):
         return best
     return [] if items else readings[0]
+
+
+def supplier_name(rows: list[Row]) -> str:
+    return next((m[1].strip() for row in rows if (m := SUPPLIER_RE.search(row.text))), "")
 
 
 def stated_total(rows: list[Row]) -> Decimal | None:
@@ -274,5 +284,6 @@ def from_rows(name: str, rows: list[Row]) -> Document:
         raise ExtractError(f"{name}: a line has no unit price")
     po_number = (po_number or f"NO-PO-{number}").replace("/", "-")
     return Document(
-        kind, number, po_number, tuple(items), total, tuple(unread), tuple(charges)
+        kind, number, po_number, tuple(items), total, tuple(unread), tuple(charges),
+        supplier_name(rows),
     )

@@ -27,6 +27,19 @@ not label. Roughly one read line in four is wrong, so these readings need a pers
 
 To repeat: clone the dataset and run `python scripts/adbuy.py vrdu/ad-buy-form test`.
 
+## Supplier names on real purchase orders, 31 Dec 2026, version 0.7.0
+
+Data: California's [Purchase Order Data 2012-2015](https://data.ca.gov/dataset/purchase-order-data)
+(public, no restriction on use). The file is not copied here.
+
+OpsLedger treats spellings as one supplier when they differ only in case, punctuation or words such as
+"Inc" and "LLC". Across 24,728 written supplier names this gave 23,955 suppliers: 705 groups joined 1,478
+spellings. In a random sample of 30 of the groups that differ by more than case and punctuation, each
+looked like one business (judged by eye, not verified). It does not catch abbreviations or misspellings.
+The data has one spelling per supplier code, so missed joins could not be counted.
+
+To repeat: `python scripts/suppliers.py path/to/the.csv`.
+
 ## Real invoice PDFs, 31 Dec 2026, version 0.3.0
 
 Source: the 11 PDFs with expected values in `tests/compare` of

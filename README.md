@@ -1,6 +1,6 @@
 # OpsLedger
 
-**Status:** v0.6.0. Early: on 300 real advertising invoices it had not been tuned on, it found 73% of item lines and got 77% of what it read right. See [measured results](docs/RESULTS.md) before relying on it.
+**Status:** v0.7.0. Early: on 300 real advertising invoices it had not been tuned on, it found 73% of item lines and got 77% of what it read right. See [measured results](docs/RESULTS.md) before relying on it.
 
 Matches purchase orders, delivery notes and invoices, and shows the exact source line behind every exception.
 It never pays anything, writes to accounting software or sends messages.
@@ -24,6 +24,16 @@ flowchart LR
   E --> M[Deterministic matching in Decimal]
   M --> R[Human review] --> X[CSV export]
 ```
+
+## Bigger setups
+
+```sh
+pip install -e ".[postgres]"
+python -m opsledger --db postgresql://user:password@localhost/opsledger   # instead of the SQLite file
+python -m opsledger --worker --db postgresql://user:password@localhost/opsledger   # an extra reader
+```
+
+The address can also come from `OPSLEDGER_DATABASE_URL`. There are no logins yet: keep it on your own machine.
 
 ## Design
 

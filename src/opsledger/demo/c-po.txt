@@ -1,3 +1,4 @@
 PURCHASE ORDER
+Supplier: Greenline Safety Supplies
 PO Number: PO-1003
 GLV-001 Safety gloves pair 200 1.40

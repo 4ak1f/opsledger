@@ -43,7 +43,11 @@ def test_a_clerk_cannot_approve_above_the_limit_and_a_manager_can(database):
     clerk = TestClient(create_app(database, approval_limit=10))
     clerk.post("/api/login", json={"name": "asha", "password": PASSWORD})
     assert clerk.post("/api/orders/PO-1002/decisions", json=body).status_code == 403
-    assert signed_in(database, "meera").post("/api/orders/PO-1002/decisions", json=body).status_code == 200
+    file_id = clerk.get("/api/orders").json()[0]["documents"][0]["id"]
+    assert clerk.delete(f"/api/files/{file_id}").status_code == 403
+    manager = signed_in(database, "meera")
+    assert manager.post("/api/orders/PO-1002/decisions", json=body).status_code == 200
+    assert manager.delete(f"/api/files/{file_id}").status_code == 200
 
 
 def test_the_log_shows_if_someone_edits_it(database):

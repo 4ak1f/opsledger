@@ -235,7 +235,7 @@ def create_app(
         return Response(found, media_type="image/png")
 
     @app.post("/api/files/{file_id}/corrections")
-    def correct(file_id: int, body: Correction) -> dict[str, bool]:
+    def correct(file_id: int, body: Correction, request: Request) -> dict[str, bool]:
         name, data = stored(file_id)
         text = ""
         if body.action != "total":
@@ -260,6 +260,8 @@ def create_app(
             quantity="" if quantity is None else str(quantity),
             unit_price="" if price is None else str(price), text=text,
         )
+        detail = f"file {file_id} page {body.page} line {body.line}: {body.quantity} x {body.unit_price}"
+        store.record(request.state.who, f"correction: {body.action}", detail)
         return {"saved": True}
 
     @app.patch("/api/files/{file_id}")
@@ -277,7 +279,12 @@ def create_app(
         return Response(found[1], media_type="application/octet-stream", headers=headers)
 
     @app.delete("/api/files/{file_id}")
-    def remove(file_id: int) -> dict[str, bool]:
+    def remove(file_id: int, request: Request) -> dict[str, bool]:
+        # Removing a document removes its findings, so it needs the same authority as approving them.
+        if request.state.role != "manager":
+            raise HTTPException(403, "Only a manager can remove a document")
+        stored_name = stored(file_id)[0]
+        store.record(request.state.who, "removed file", f"{file_id} {stored_name}")
         if not store.remove(file_id):
             raise HTTPException(404, "No such file")
         return {"removed": True}

@@ -68,6 +68,8 @@ python -m opsledger --fetch-mail                          # queue attachments of
 - OCR has had little testing on photographs.
 - No currency conversion.
 - It listens on your own machine only; sign-in is not hardened for a network.
+- The approval limit covers approving and removing documents. A clerk can still correct lines or link item
+  codes, which changes the findings; those changes are logged, not blocked.
 
 ## Develop
 

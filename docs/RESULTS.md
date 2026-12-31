@@ -24,3 +24,15 @@ correct quantities and prices (checked by eye). Leftover note lines are reported
 ## How to repeat
 
 Clone invoice2data, then run `python scripts/benchmark.py path/to/invoice2data/tests/compare`.
+
+## Generated document sets, 31 Dec 2026, version 0.3.0
+
+`python scripts/synthetic.py` builds 500 sets (purchase order, delivery note, invoice) as PDFs in three
+column namings, 400 of them with one planted error (short delivery, price change, item not ordered,
+over-billing) and 100 clean.
+
+Result: all 500 reported exactly as planted, with no false alarms and no misses.
+
+**Read this carefully:** these are clean digital PDFs written by the same project that reads them, with
+matching item codes and fixed positions. It shows the matching logic is consistent. It says little about
+real supplier documents; the table above is the better guide.

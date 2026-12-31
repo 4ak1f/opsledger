@@ -7,7 +7,7 @@ It never pays anything, writes to accounting software or sends messages.
 
 ```bash
 pip install -e ".[dev]"
-opsledger            # open http://127.0.0.1:8000 and upload the files in examples/
+python -m opsledger   # open http://127.0.0.1:8000 and upload the files in examples/
 ```
 
 The example set produces three exceptions: a short delivery, a price mismatch and an item never ordered.

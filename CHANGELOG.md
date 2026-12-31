@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- Reads item tables that have no familiar header, accepting a reading only when quantity x price or the
+  document's own total proves it, and flagging a total mismatch otherwise.
+- Contracts and order confirmations are read as the agreed order; "Contract #" and "Order #" link documents,
+  including numbers printed under their label.
+- Gross totals and column-total rows are understood; fake-bold PDFs no longer read as doubled letters.
+- Accuracy lab on 410 real invoices (`scripts/adbuy.py`, results in docs/RESULTS.md).
+
 ## 0.5.0 (2026-12-31)
 
 - New React and TypeScript review screen with drag and drop, comparison table and dark mode.

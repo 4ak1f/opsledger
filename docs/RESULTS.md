@@ -1,5 +1,32 @@
 # Measured results
 
+## Real TV advertising invoices, 31 Dec 2026, version 0.6.0
+
+Data: VRDU Ad-buy Forms ([google-research-datasets/vrdu](https://github.com/google-research-datasets/vrdu),
+CC BY-SA 4.0), real invoices and order confirmations that US TV stations filed with the FCC, with item
+line amounts, order numbers and gross totals labelled by people. The files are not copied here.
+
+The rules were changed while looking at the 110 development documents only. The 300 test documents were
+scored after the rules were frozen. Version 0.5.0 was measured on the same 300 with the same script.
+
+| 300 test documents | 0.5.0 | 0.6.0 |
+|---|---|---|
+| Imported | 0 | 182 |
+| Order number right (wrong) | 0 of 288 (64) | 260 of 288 (11) |
+| Gross total right (wrong) | 32 of 294 (40) | 260 of 294 (4) |
+| Item line amounts found | 0 of 3,234 | 2,348 of 3,234 (73%) |
+| Read line amounts that were right | none read | 2,348 of 3,051 (77%) |
+
+Development set (110): 70 imported, 964 of 1,241 line amounts found, 964 of 1,155 right.
+
+**Limits.** This is the dataset's mixed-template split, so test and development documents share station
+layouts; unfamiliar layouts will do worse. Only line amounts are labelled and scored, not descriptions,
+and a line counts as found when its amount matches. 118 test documents are still refused (no items 49, no
+recognised heading 43, no document number 26). Some "wrong" lines are airing records that the dataset does
+not label. Roughly one read line in four is wrong, so these readings need a person to check them.
+
+To repeat: clone the dataset and run `python scripts/adbuy.py vrdu/ad-buy-form test`.
+
 ## Real invoice PDFs, 31 Dec 2026, version 0.3.0
 
 Source: the 11 PDFs with expected values in `tests/compare` of

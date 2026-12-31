@@ -91,7 +91,8 @@ def _pdf(data: bytes) -> list[Row]:
         if len(pdf.pages) > MAX_PAGES:
             raise ExtractError(f"More than {MAX_PAGES} pages")
         for number, page in enumerate(pdf.pages, start=1):
-            found = page.extract_words(x_tolerance=1.5)
+            # Some PDFs fake bold by printing each letter twice.
+            found = page.dedupe_chars().extract_words(x_tolerance=1.5)
             if found:
                 boxes = [
                     ((w["top"] + w["bottom"]) / 2, w["bottom"] - w["top"], Word(w["text"], w["x0"], w["x1"]))

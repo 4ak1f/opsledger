@@ -4,6 +4,7 @@ import re
 from dataclasses import replace
 from decimal import Decimal
 
+from .lines import MONEY, adds_up, candidates, line_sum
 from .money import amounts, to_decimal
 from .reader import ExtractError, Row, read_rows
 from .records import Charge, Document, Evidence, Item
@@ -21,19 +22,32 @@ PO_RE = re.compile(
     rf"\s*[:#][:#\s]*{REFERENCE}",
     re.I,
 )
+# Used when no purchase order is named: many trades call the order a contract or an order.
+ORDER_RES = (
+    re.compile(
+        rf"(?<!alt )\b(?:contract|order(?:\s*/\s*rev)?)\s*(?:(?:number|no\b\.?|#)\s*:?|:)\s*{REFERENCE}", re.I
+    ),
+    re.compile(r"\bcontract(?:\s*/\s*revision)?\s+(\d{5,})\b", re.I),
+)
+INVOICE_LABEL = re.compile(r"\binvoice\s*#", re.I)
+# A label that heads a column, with its value printed underneath.
+ORDER_LABEL = re.compile(r"(?<!alt )\b(?:contract\s*/\s*revision|order\s*#|contract\s*#)", re.I)
 NUMBER_RES = (
     re.compile(
         rf"\b(?:invoice|delivery note|packing slip|document)"
         rf"\s*(?:number|no\b\.?|id\b|#)[:#\s]*{REFERENCE}",
         re.I,
     ),
+    re.compile(rf"\binv\s*(?:no\b\.?|#)[:#\s]*{REFERENCE}", re.I),
+    re.compile(r"^invoice\s+(\d{4,}(?:-\d+)?)$", re.I),
+    re.compile(r"\binvoice\s*#\D{0,12}?(\d{4,}(?:-\d+)?)\b", re.I),
     re.compile(r"\binvoice\s+([A-Z]{2,}[/_-][A-Z0-9_/-]*\d)", re.I),
     re.compile(r"^#\s*([A-Z0-9_/-]*\d[A-Z0-9_/-]*)$", re.I),
 )
 # Lower rank wins when a document states several totals.
 TOTALS = (
-    (0, r"grand total|total ttc"),
-    (1, r"total(?! ht\b| tax| vat| amount due| due)"),
+    (0, r"grand total|total ttc|gross total|gross amount"),
+    (1, r"totals?(?! ht\b| tax| vat| amount due| due| spots)"),
     (2, r"total amount due|total due|amount due"),
     (3, r"balance due"),
 )
@@ -46,6 +60,12 @@ SECTION_RE = re.compile(r"^-{2,}.*-{2,}$")
 IGNORE_RE = re.compile(r"^(?:(?:Date|Supplier|Buyer)\s*:.*|SKU\s+Description\s+.*|[-=_ ]+)$", re.I)
 
 
+AGREED = r"contract|orders?|order confirmation|confirmation contract|insertion order"
+AGREED_RE = re.compile(
+    rf"^(?:{AGREED})$|^(?:order|station) confirmation\b|^insertion order\b|confirmation contract$|/ order$"
+)
+
+
 def kind_of(rows: list[Row]) -> str:
     texts = [r.text.lower() for r in rows]
     if any(re.match(r"(delivery note|packing slip)(?!.*\b(ref|reference)\b)", t) for t in texts):
@@ -54,6 +74,11 @@ def kind_of(rows: list[Row]) -> str:
         return "po"
     if any(re.search(r"\bpro ?forma\b", t) for t in texts):
         raise ExtractError("A pro forma invoice is not a bill; it was not imported")
+    # A contract or order confirmation is what was agreed, like a purchase order, even when its
+    # small print mentions invoices. A real invoice states its own number or date.
+    numbered = any(re.search(r"\binv(?:oice)?\s*(?:#|number|no\b|date)", t) for t in texts[:25])
+    if not numbered and any(AGREED_RE.search(t) for t in texts if len(t) < 60):
+        return "po"
     return "invoice" if any(re.search(r"invoice|\bbill\b", t) for t in texts) else ""
 
 
@@ -62,7 +87,64 @@ def document_number(rows: list[Row]) -> str:
         for row in rows:
             if match := pattern.search(row.text):
                 return match[1]
+    return _under_label(rows, INVOICE_LABEL)
+
+
+def _under_label(rows: list[Row], pattern: re.Pattern[str]) -> str:
+    for position, row in enumerate(rows):
+        label = pattern.search(row.text)
+        if not label or not row.words:
+            continue
+        # Find where the label sits on the page from the character offsets of its words.
+        offset, spans = 0, []
+        for word in row.words:
+            if offset < label.end() and offset + len(word.text) > label.start():
+                spans.append((word.x0, word.x1))
+            offset += len(word.text) + 1
+        left, right = spans[0][0] - 25, spans[-1][1] + 25
+        for below in rows[position + 1 : position + 3]:
+            for word in below.words:
+                middle = (word.x0 + word.x1) / 2
+                value = word.text.strip(".,")
+                if left <= middle <= right and re.fullmatch(r"\d{4,}(?:-\d+)?", value):
+                    return value
     return ""
+
+
+def order_number(rows: list[Row]) -> str:
+    for pattern in ORDER_RES:
+        for row in rows:
+            if match := pattern.search(row.text):
+                return match[1]
+    return _under_label(rows, ORDER_LABEL)
+
+
+def _total_value(text: str) -> Decimal | None:
+    money = [to_decimal(m) for m in MONEY.findall(text)]
+    if money and re.match(r"totals\b", text, re.I):
+        return max(money)  # a row of column totals: gross, commission, net
+    if money:
+        return money[-1]
+    values = amounts(text)
+    return values[-1] if values else None
+
+
+def _closer(
+    items: list[Item], readings: list[list[Item]], total: Decimal | None, extra: Decimal
+) -> list[Item]:
+    """When nothing reconciles, prefer proven lines, or a reading nearer the total but not above it.
+
+    The order is then flagged with a total mismatch, so a person knows lines are missing.
+    """
+    if total is None:
+        return [] if items else readings[0]
+    def gap(lines: list[Item]) -> Decimal:
+        return abs(total - line_sum(lines, extra))
+
+    best = min((r for r in readings if r and line_sum(r, extra) <= total), key=gap, default=[])
+    if best and (not items or gap(best) < gap(items)):
+        return best
+    return [] if items else readings[0]
 
 
 def stated_total(rows: list[Row]) -> Decimal | None:
@@ -72,11 +154,13 @@ def stated_total(rows: list[Row]) -> Decimal | None:
             # A total normally starts its row. Side-by-side blocks can push it to the middle,
             # where it is accepted only when written with a colon.
             start = re.match(rf"(?:{words})\b", row.text, re.I)
-            inside = re.search(rf"(?<!sub )(?<!sub)(?<![\w-])(?:{words})\s*:", row.text, re.I)
-            if match := start or inside:
-                if values := amounts(row.text[match.start() :]):
-                    found.append((rank, position, values[-1]))
-                break
+            inside = re.search(rf"(?<!sub )(?<!sub)(?<![\w-])(?:{words})\s*\$?:", row.text, re.I)
+            # "Gross total" cannot mean anything else, so it counts wherever it stands.
+            gross = re.search(r"\bgross total\b", row.text, re.I) if rank == 0 else None
+            if match := start or inside or gross:
+                if (value := _total_value(row.text[match.start() :])) is not None:
+                    found.append((rank, position, value))
+                    break
     return min(found)[2] if found else None
 
 
@@ -114,13 +198,19 @@ def _is_field(text: str) -> bool:
 
 
 def extract(name: str, data: bytes) -> Document:
-    rows = read_rows(name, data)
+    return from_rows(name, read_rows(name, data))
+
+
+def from_rows(name: str, rows: list[Row]) -> Document:
+    """The same reading, starting from rows already taken from the file."""
     kind = kind_of(rows)
     if not kind:
         raise ExtractError(f"{name}: no purchase order, delivery note or invoice heading")
     number = document_number(rows)
     references = [m[1] for row in rows if (m := PO_RE.search(row.text))]
-    po_number = references[0] if references else ""
+    order = order_number(rows)
+    po_number = references[0] if references else order
+    number = number or (order if kind == "po" else "")
     if kind == "po":
         number = number or po_number
         po_number = po_number or number
@@ -165,11 +255,24 @@ def extract(name: str, data: bytes) -> Document:
             else:
                 unread.append(here)
 
+    total = stated_total(rows)
+    extra = sum((c.amount for c in charges), Decimal(0))
+    if not adds_up(items, total, extra):
+        # The header-based reading does not reconcile. Take another reading only if it does.
+        readings = candidates(rows)
+        if items:
+            # Never swap a working reading for "every row with money": an unexplained
+            # extra such as a levy would then be counted as goods and the gap hidden.
+            readings = readings[:-1]
+        if better := next((r for r in readings if adds_up(r, total, extra)), None):
+            items, unread = better, []
+        elif closer := _closer(items, readings, total, extra):
+            items, unread = closer, []
     if not items:
         raise ExtractError(f"{name}: no line items found")
     if kind != "delivery" and any(line.unit_price is None for line in items):
         raise ExtractError(f"{name}: a line has no unit price")
     po_number = (po_number or f"NO-PO-{number}").replace("/", "-")
     return Document(
-        kind, number, po_number, tuple(items), stated_total(rows), tuple(unread), tuple(charges)
+        kind, number, po_number, tuple(items), total, tuple(unread), tuple(charges)
     )

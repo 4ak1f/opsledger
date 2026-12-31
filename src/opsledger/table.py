@@ -17,6 +17,11 @@ NAMES = {
     "discount": "discount", "tax": "other", "taxes": "other", "tax(%)": "other", "vat": "other",
 }
 NUMERIC = ("quantity", "price", "amount", "discount", "other")
+MONEY_COLUMNS = ("price", "amount")
+
+
+def _is_money(text: str) -> bool:
+    return any(c in "$€£₹" for c in text) or text[-3:-2] in (".", ",")
 
 
 @dataclass(frozen=True)
@@ -69,7 +74,9 @@ def split(row: Row, columns: tuple[Column, ...]) -> tuple[str, str, dict[str, De
         value = word_value(word.text) if word.x0 >= zone else None
         if value is not None:
             column = min(numeric, key=lambda c: _distance(word, c))
-            values.setdefault(column.name, value)
+            # A money figure replaces a bare count that drifted under the same column.
+            if column.name not in values or (column.name in MONEY_COLUMNS and _is_money(word.text)):
+                values[column.name] = value
         elif sku_column and sku_column.x0 < text_start and word.x1 <= text_start - 2:
             sku.append(word.text)
         elif word.x0 < zone or len(word.text) > 6:

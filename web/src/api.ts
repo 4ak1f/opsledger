@@ -4,7 +4,11 @@ export interface Suggestion { billed_sku: string; po_sku: string; po_description
 export interface Issue {
   key: string; code: string; sku: string; message: string; evidence: string[];
   amount: string; suggestion: Suggestion | null; review: Review | null; stale: boolean;
+  sources: Source[];
 }
+export interface Source { file_id: number; page: number; line: number }
+export interface PageLine { page: number; line: number; text: string; box: [number, number, number, number] | null }
+export interface Correction { page: number; line: number; action: string; quantity: string; unit_price: string; description: string; sku: string; at: string }
 export interface Line {
   sku: string; description: string; ordered: string; received: string; billed: string;
   agreed_price: string | null; billed_price: string | null;

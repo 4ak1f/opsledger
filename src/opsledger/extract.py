@@ -278,6 +278,8 @@ def from_rows(name: str, rows: list[Row]) -> Document:
             items, unread = better, []
         elif closer := _closer(items, readings, total, extra):
             items, unread = closer, []
+    if adds_up(items, total, extra):
+        unread = []  # nothing with money can be missing: these are sub-rows and remarks
     if not items:
         raise ExtractError(f"{name}: no line items found")
     if kind != "delivery" and any(line.unit_price is None for line in items):

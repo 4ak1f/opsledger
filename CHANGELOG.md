@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- Click a finding's evidence to see it boxed on the original page (PDF and images) or marked in the text.
+- Correct a misread line or dismiss it; matching reruns, the file is never changed, every correction is
+  kept and can be undone.
+- Sub-rows are no longer reported as unread when the lines already add up to the stated total.
+
 ## 0.7.0
 
 - Supplier records: orders are kept apart when two suppliers use the same PO number, an invoice number

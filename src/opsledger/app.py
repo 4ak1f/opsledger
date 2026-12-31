@@ -18,6 +18,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import pages
+from .corrections import number
 from .match import Issue, apply_links, at_risk, compare, cross_order_duplicates, match
 from .reader import ExtractError
 from .store import Order, Store, supplier_key
@@ -36,6 +38,16 @@ class Decision(BaseModel):
 class Link(BaseModel):
     billed_sku: str
     po_sku: str
+
+
+class Correction(BaseModel):
+    page: int = Field(ge=0)
+    line: int = Field(ge=0)
+    action: Literal["item", "ignore", "undo", "total"]
+    sku: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=500)
+    quantity: str = Field(default="", max_length=30)
+    unit_price: str = Field(default="", max_length=30)
 
 
 class Supplier(BaseModel):
@@ -166,6 +178,45 @@ def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -
         if not found:
             raise HTTPException(404, "No such job")
         return found
+
+    def stored(file_id: int) -> tuple[str, bytes]:
+        found = store.file(file_id)
+        if not found:
+            raise HTTPException(404, "No such file")
+        return found
+
+    @app.get("/api/files/{file_id}/lines")
+    def file_lines(file_id: int) -> dict[str, Any]:
+        return {"lines": pages.lines(*stored(file_id)), "corrections": store.corrections(file_id)}
+
+    @app.get("/api/files/{file_id}/pages/{page}.png")
+    def page_picture(file_id: int, page: int) -> Response:
+        found = pages.picture(*stored(file_id), page)
+        if found is None:
+            raise HTTPException(404, "No picture for this page")
+        return Response(found, media_type="image/png")
+
+    @app.post("/api/files/{file_id}/corrections")
+    def correct(file_id: int, body: Correction) -> dict[str, bool]:
+        name, data = stored(file_id)
+        text = ""
+        if body.action != "total":
+            text = next((r["text"] for r in pages.lines(name, data)
+                         if (r["page"], r["line"]) == (body.page, body.line)), "")
+            if not text:
+                raise HTTPException(422, "No such line on this file")
+        try:
+            quantity, price = number(body.quantity), number(body.unit_price)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        if body.action == "item" and (quantity is None or not body.description.strip()):
+            raise HTTPException(422, "An item needs a description and a quantity")
+        store.correct(
+            file_id, body.page, body.line, body.action, sku=body.sku, description=body.description,
+            quantity="" if quantity is None else str(quantity),
+            unit_price="" if price is None else str(price), text=text,
+        )
+        return {"saved": True}
 
     @app.patch("/api/files/{file_id}")
     def set_supplier(file_id: int, body: Supplier) -> dict[str, bool]:

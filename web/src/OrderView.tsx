@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { call, type Issue, type Line, type Order, type Verdict } from "./api";
+import { call, type Issue, type Line, type Order, type Source, type Verdict } from "./api";
+import { SourceViewer } from "./SourceViewer";
 
 type Run = (action: () => Promise<unknown>) => Promise<void>;
 
@@ -23,6 +24,7 @@ const STAMPS: Record<Verdict, string> = { approve: "Approved", reject: "Rejected
 const trim = (n: string) => String(Number(n));
 
 export function OrderView({ order, run }: { order: Order; run: Run }) {
+  const [open, setOpen] = useState<Source | null>(null);
   const base = `/api/orders/${encodeURIComponent(order.key)}`;
   return (
     <article>
@@ -40,7 +42,8 @@ export function OrderView({ order, run }: { order: Order; run: Run }) {
 
       <h3>Findings</h3>
       {!order.issues.length && <p className="clear">Everything on this order matches.</p>}
-      {order.issues.map((issue) => <Finding key={issue.key} issue={issue} base={base} run={run} />)}
+      {order.issues.map((issue) => <Finding key={issue.key} issue={issue} base={base} run={run} show={setOpen} />)}
+      {open && <SourceViewer key={`${open.file_id}:${open.page}:${open.line}`} source={open} run={run} close={() => setOpen(null)} />}
 
       <h3>Documents</h3>
       <ul className="documents">
@@ -101,7 +104,7 @@ function Comparison({ lines, issues }: { lines: Line[]; issues: Issue[] }) {
   );
 }
 
-function Finding({ issue, base, run }: { issue: Issue; base: string; run: Run }) {
+function Finding({ issue, base, run, show }: { issue: Issue; base: string; run: Run; show: (s: Source) => void }) {
   const [note, setNote] = useState("");
   const [changing, setChanging] = useState(false);
   const review = issue.review;
@@ -118,7 +121,18 @@ function Finding({ issue, base, run }: { issue: Issue; base: string; run: Run })
       </div>
       <p>{issue.message}</p>
       {issue.stale && <p className="stale">The numbers changed since this was reviewed. Please look again.</p>}
-      {issue.evidence.length > 0 && <pre>{issue.evidence.join("\n")}</pre>}
+      {issue.evidence.length > 0 && (
+        <ul className="evidence">
+          {issue.evidence.map((text, i) => {
+            const source = issue.sources[i];
+            return (
+              <li key={text}>
+                {source ? <button title="Show on the original" onClick={() => show(source)}>{text}</button> : text}
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {link && (
         <p className="suggestion">
           Same goods as <span className="mono">{link.po_sku}</span> ({link.po_description})? {link.score}% similar wording.{" "}

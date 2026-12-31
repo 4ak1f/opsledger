@@ -9,10 +9,20 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 await page.goto(url);
 await page.getByRole("button", { name: "Load sample orders" }).click();
-await page.getByRole("button", { name: /PO-1002/ }).click();
+await page.getByRole("button", { name: /^PO-1002/ }).click();
 await page.getByRole("button", { name: "Yes, link them" }).click();
 await page.getByText("is treated as").waitFor();
-await page.getByRole("button", { name: /PO-1001/ }).click();
+await page.getByRole("button", { name: /^PO-1001 Northfield/ }).click();
+await page.getByRole("button", { name: /DN-501 page 1 line/ }).first().click();
+await page.getByRole("dialog").waitFor();
+await page.getByLabel("Item code").fill("BLT-010");
+await page.getByLabel("Description").fill("Hex bolt M10");
+await page.getByLabel("Quantity").fill("100");
+await page.getByRole("button", { name: "Save as item" }).click();
+await page.getByRole("button", { name: "Undo correction" }).waitFor();
+if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/source.png` });
+await page.getByRole("button", { name: "Undo correction" }).click();
+await page.getByRole("button", { name: "Close" }).click();
 await page.getByLabel("Note").first().fill("Only 80 arrived");
 await page.getByRole("button", { name: "Reject" }).first().click();
 await page.locator(".stamp.reject").waitFor();
@@ -25,7 +35,7 @@ await page.setInputFiles("input[type=file]", {
   name: "late.txt", mimeType: "text/plain",
   buffer: Buffer.from("INVOICE\nSupplier: Northfield Fasteners\nInvoice Number: INV-9001\nPO Reference: PO-1003\nGLV-001 Safety gloves pair 1 1.40\n"),
 });
-await page.getByRole("button", { name: /PO-1001/ }).click();
+await page.getByRole("button", { name: /^PO-1001 Northfield/ }).click();
 await page.getByRole("heading", { name: "Same invoice on another order" }).waitFor();
 if (process.env.SHOTS) {
   await page.screenshot({ path: `${process.env.SHOTS}/review.png`, fullPage: true });

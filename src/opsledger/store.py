@@ -31,6 +31,7 @@ from sqlalchemy import (
     update,
 )
 
+from . import corrections
 from .extract import Document, ExtractError, extract
 
 metadata = MetaData()
@@ -66,6 +67,20 @@ JOBS = Table(
     Column("status", String(10), index=True),
     Column("detail", Text, server_default=""),
     Column("claimed", Float),
+)
+FIXES = Table(
+    "corrections", metadata,
+    Column("seq", BigInteger),
+    Column("file_id", Integer, index=True),
+    Column("page", Integer),
+    Column("line", Integer),
+    Column("action", String(10)),
+    Column("sku", String(500), server_default=""),
+    Column("description", String(1000), server_default=""),
+    Column("quantity", String(40), server_default=""),
+    Column("unit_price", String(40), server_default=""),
+    Column("text", Text, server_default=""),
+    Column("at", String(30)),
 )
 # Columns added after the first release, with the SQL that adds them to an older database.
 ADDED = {("decisions", "seen"): "TEXT DEFAULT ''", ("decisions", "seq"): "BIGINT",
@@ -165,12 +180,25 @@ class Store:
             if row.id not in self._read:
                 data = self._all(select(FILES.c.data).where(FILES.c.id == row.id))[0].data
                 self._read[row.id] = extract(row.name, data)
-            found.append((row.id, row.name, replace(self._read[row.id], supplier=row.supplier or "")))
+            document = corrections.apply(self._read[row.id], self.corrections(row.id))
+            document = replace(document, supplier=row.supplier or "", file_id=row.id)
+            found.append((row.id, row.name, document))
         return found
 
     def file(self, file_id: int) -> tuple[str, bytes] | None:
         rows = self._all(select(FILES.c.name, FILES.c.data).where(FILES.c.id == file_id))
         return (rows[0].name, rows[0].data) if rows else None
+
+    def correct(self, file_id: int, page: int, line: int, action: str, **values: str) -> None:
+        self._change(insert(FIXES).values(
+            seq=time.time_ns(), file_id=file_id, page=page, line=line, action=action,
+            at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"), **values,
+        ))
+
+    def corrections(self, file_id: int) -> list[dict[str, Any]]:
+        """Every correction ever made to this file, oldest first."""
+        query = select(FIXES).where(FIXES.c.file_id == file_id).order_by(FIXES.c.seq)
+        return [dict(row._mapping) for row in self._all(query)]
 
     def set_supplier(self, file_id: int, supplier: str) -> bool:
         statement = update(FILES).where(FILES.c.id == file_id).values(supplier=supplier.strip())
@@ -178,6 +206,7 @@ class Store:
 
     def remove(self, file_id: int) -> bool:
         self._read.pop(file_id, None)
+        self._change(delete(FIXES).where(FIXES.c.file_id == file_id))
         return bool(self._change(delete(FILES).where(FILES.c.id == file_id)).rowcount)
 
     # Decisions and links. An order that was split by supplier keeps what was recorded before.

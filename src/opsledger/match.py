@@ -6,7 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from rapidfuzz import fuzz
 
-from .records import Document, Item
+from .records import Document, Evidence, Item
 
 CENT = Decimal("0.01")
 ZERO = Decimal(0)
@@ -24,6 +24,15 @@ class Suggestion:
 
 
 @dataclass(frozen=True)
+class Source:
+    """Where on an uploaded file a finding comes from."""
+
+    file_id: int
+    page: int
+    line: int
+
+
+@dataclass(frozen=True)
 class Issue:
     code: str
     sku: str
@@ -31,6 +40,7 @@ class Issue:
     evidence: tuple[str, ...]
     amount: Decimal = ZERO
     suggestion: Suggestion | None = None
+    sources: tuple[Source, ...] = ()
 
     @property
     def key(self) -> str:
@@ -99,6 +109,10 @@ def _cite(document: Document, item: Item) -> str:
     return f"{document.number} page {where.page} line {where.line}: {where.text}"
 
 
+def _source(document: Document, evidence: Evidence) -> Source:
+    return Source(document.file_id, evidence.page, evidence.line)
+
+
 def _money(value: Decimal) -> Decimal:
     return value.quantize(CENT, ROUND_HALF_UP)
 
@@ -116,7 +130,8 @@ def _document_issues(document: Document) -> list[Issue]:
         where = f"{document.number} page {line.page} line {line.line}"
         message = f"Line not understood, check it by hand ({where})"
         key = f"{document.number}-p{line.page}l{line.line}"
-        issues.append(Issue("UNREAD_LINE", key, message, (f"{where}: {line.text}",)))
+        source = (_source(document, line),)
+        issues.append(Issue("UNREAD_LINE", key, message, (f"{where}: {line.text}",), sources=source))
     if document.total is not None and all(i.unit_price is not None for i in document.items):
         added = sum(map(_line_total, document.items), sum((c.amount for c in document.charges), ZERO))
         if added != document.total:
@@ -130,14 +145,17 @@ def _document_issues(document: Document) -> list[Issue]:
         if gap > CENT:
             key = f"{document.number}-p{item.evidence.page}l{item.evidence.line}"
             message = f"{item.quantity} x {item.unit_price} is not {item.amount}; check the line"
-            issues.append(Issue("LINE_TOTAL", key, message, (_cite(document, item),), _money(gap)))
+            source = (_source(document, item.evidence),)
+            evidence = (_cite(document, item),)
+            issues.append(Issue("LINE_TOTAL", key, message, evidence, _money(gap), sources=source))
     if document.kind == "invoice":
         for charge in document.charges:
             if charge.label in ("shipping", "freight"):
                 key = f"{document.number}-{charge.label}"
                 message = f"{charge.label} of {charge.amount} is billed on top of the items"
                 evidence = (f"{document.number} page {charge.evidence.page}: {charge.evidence.text}",)
-                issues.append(Issue("EXTRA_CHARGE", key, message, evidence, charge.amount))
+                source = (_source(document, charge.evidence),)
+                issues.append(Issue("EXTRA_CHARGE", key, message, evidence, charge.amount, sources=source))
     return issues
 
 
@@ -186,12 +204,14 @@ def match(documents: list[Document], price_tolerance: Decimal = CENT) -> list[Is
         kinds = ("po", "delivery", "invoice")
         cited = tuple(_cite(d, i) for kind in kinds for d, i in lines[kind].get(sku, []))
         billed = _quantity(found)
+        sources = tuple(_source(d, i.evidence) for kind in kinds for d, i in lines[kind].get(sku, []))
+        first = len(issues)
         price = found[0][1].unit_price or ZERO
         if sku not in lines["po"]:
             message = f"{sku} is billed but was never ordered"
             total = sum((_line_total(i) for _, i in found), ZERO)
             suggestion = _suggest(sku, found[0][1], lines)
-            issues.append(Issue("NOT_ORDERED", sku, message, cited, total, suggestion))
+            issues.append(Issue("NOT_ORDERED", sku, message, cited, total, suggestion, sources))
             continue
         ordered = _quantity(lines["po"][sku])
         received = _quantity(lines["delivery"].get(sku, []))
@@ -212,6 +232,7 @@ def match(documents: list[Document], price_tolerance: Decimal = CENT) -> list[Is
             message = f"Billed at {wrong[0].unit_price}, agreed {expected}"
             over = sum((((i.unit_price or ZERO) - max(agreed)) * i.quantity for i in wrong), ZERO)
             issues.append(Issue("PRICE_MISMATCH", sku, message, cited, _money(max(over, ZERO))))
+        issues[first:] = [replace(issue, sources=sources) for issue in issues[first:]]
     return issues
 
 

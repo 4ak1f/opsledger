@@ -39,6 +39,8 @@ class Word:
     text: str
     x0: float
     x1: float
+    top: float = 0
+    bottom: float = 0
 
 
 @dataclass(frozen=True)
@@ -80,7 +82,9 @@ def _ocr(page: int, image: Any) -> list[Row]:
             continue
         left, top = data["left"][index], data["top"][index]
         width, height = data["width"][index], data["height"][index]
-        word = Word(text.strip(), left * points, (left + width) * points)
+        word = Word(
+            text.strip(), left * points, (left + width) * points, top * points, (top + height) * points
+        )
         boxes.append(((top + height / 2) * points, height * points, word))
     return _rows(page, boxes)
 
@@ -95,7 +99,11 @@ def _pdf(data: bytes) -> list[Row]:
             found = page.dedupe_chars().extract_words(x_tolerance=1.5)
             if found:
                 boxes = [
-                    ((w["top"] + w["bottom"]) / 2, w["bottom"] - w["top"], Word(w["text"], w["x0"], w["x1"]))
+                    (
+                        (w["top"] + w["bottom"]) / 2,
+                        w["bottom"] - w["top"],
+                        Word(w["text"], w["x0"], w["x1"], w["top"], w["bottom"]),
+                    )
                     for w in found
                 ]
                 rows += _rows(number, boxes)

@@ -38,3 +38,4 @@ class Document:
     unread: tuple[Evidence, ...] = ()
     charges: tuple[Charge, ...] = ()
     supplier: str = ""
+    file_id: int = 0

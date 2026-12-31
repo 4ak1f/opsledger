@@ -1,0 +1,6 @@
+INVOICE
+Invoice Number: INV-9001
+PO Reference: PO-1001
+BLT-010 Hex bolt M10 100 2.50
+NUT-010 Hex nut M10 100 0.95
+WSH-010 Washer M10 50 0.20

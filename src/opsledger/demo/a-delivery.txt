@@ -1,0 +1,5 @@
+DELIVERY NOTE
+Delivery Note No: DN-501
+PO Reference: PO-1001
+BLT-010 Hex bolt M10 80
+NUT-010 Hex nut M10 100

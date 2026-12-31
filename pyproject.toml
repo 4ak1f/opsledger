@@ -9,7 +9,7 @@ description = "Match purchase orders, delivery notes and invoices with line-leve
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["fastapi", "uvicorn", "python-multipart", "pdfplumber", "pytesseract", "pillow"]
+dependencies = ["fastapi", "uvicorn", "python-multipart", "pdfplumber", "pytesseract", "pillow", "rapidfuzz"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "mypy", "httpx", "reportlab", "types-reportlab"]

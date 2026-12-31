@@ -1,20 +1,25 @@
-"""HTTP API and the single-page review screen."""
+"""HTTP API and the web screen."""
 
 import csv
 import io
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote, urlsplit
 
-from fastapi import FastAPI, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .match import match
+from .match import apply_links, at_risk, compare, match
 from .reader import ExtractError
 from .store import Store
 
 MAX_BYTES = 5 * 1024 * 1024
 PAGE = Path(__file__).parent / "static" / "index.html"
+DEMO = Path(__file__).parent / "demo"
 
 
 class Decision(BaseModel):
@@ -23,23 +28,56 @@ class Decision(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
+class Link(BaseModel):
+    billed_sku: str
+    po_sku: str
+
+
 def create_app(database: Path = Path("opsledger.db")) -> FastAPI:
     app = FastAPI(title="OpsLedger")
     store = Store(database)
 
+    @app.middleware("http")
+    async def same_origin(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """Another website open in the browser must not be able to change the ledger."""
+        origin = request.headers.get("origin")
+        if request.method != "GET" and origin and urlsplit(origin).netloc != request.headers.get("host"):
+            return JSONResponse({"detail": "Cross-site request refused"}, status_code=403)
+        return await call_next(request)
+
+    # Only answer to local names, which blocks DNS rebinding.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+
     def review(po: str) -> dict[str, Any]:
-        documents = store.documents(po)
-        if not documents:
+        files = store.documents(po)
+        if not files:
             raise HTTPException(404, "Unknown PO")
-        made = store.decisions(po)
-        issues = [
-            {"key": i.key, "code": i.code, "message": i.message, "evidence": i.evidence,
-             "review": made.get(i.key)}
-            for i in match(documents)
-        ]
-        open_count = sum(1 for i in issues if i["review"] is None)
-        return {"po": po, "documents": [f"{d.kind} {d.number}" for d in documents],
-                "issues": issues, "open": open_count}
+        links = store.links(po)
+        documents = apply_links([document for _, _, document in files], links)
+        found = match(documents)
+        latest = {entry["issue"]: entry for entry in store.history(po)}
+        issues = []
+        for issue in found:
+            made = latest.get(issue.key)
+            # A decision only counts while the finding still says what the reviewer saw.
+            stale = bool(made and made["seen"] != issue.message)
+            issues.append(
+                asdict(issue) | {"key": issue.key, "review": None if stale else made, "stale": stale}
+            )
+        return {
+            "po": po,
+            "documents": [
+                {"id": i, "name": name, "kind": d.kind, "number": d.number, "lines": len(d.items)}
+                for i, name, d in files
+            ],
+            "lines": [asdict(line) for line in compare(documents)],
+            "links": links,
+            "issues": issues,
+            "open": sum(1 for issue in issues if issue["review"] is None),
+            "at_risk": at_risk(found),
+        }
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
@@ -56,26 +94,67 @@ def create_app(database: Path = Path("opsledger.db")) -> FastAPI:
             raise HTTPException(422, str(error)) from error
         return {"kind": document.kind, "number": document.number, "po": document.po_number}
 
+    @app.get("/api/files/{file_id}")
+    def original(file_id: int) -> Response:
+        found = store.file(file_id)
+        if not found:
+            raise HTTPException(404, "No such file")
+        headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(found[0])}"}
+        return Response(found[1], media_type="application/octet-stream", headers=headers)
+
+    @app.delete("/api/files/{file_id}")
+    def remove(file_id: int) -> dict[str, bool]:
+        if not store.remove(file_id):
+            raise HTTPException(404, "No such file")
+        return {"removed": True}
+
+    @app.post("/api/demo")
+    def demo() -> dict[str, int]:
+        files = sorted(DEMO.glob("*.txt"))
+        for path in files:
+            store.add(path.name, path.read_bytes())
+        return {"loaded": len(files)}
+
     @app.get("/api/orders")
     def orders() -> list[dict[str, Any]]:
         return [review(po) for po in store.orders()]
 
     @app.post("/api/orders/{po}/decisions")
     def decide(po: str, body: Decision) -> dict[str, Any]:
-        if body.issue not in {issue["key"] for issue in review(po)["issues"]}:
+        messages = {issue["key"]: issue["message"] for issue in review(po)["issues"]}
+        if body.issue not in messages:
             raise HTTPException(404, "No such issue on this PO")
-        store.decide(po, body.issue, body.decision, body.note)
+        store.decide(po, body.issue, body.decision, body.note, messages[body.issue])
+        return review(po)
+
+    @app.get("/api/orders/{po}/history")
+    def history(po: str) -> list[dict[str, str]]:
+        return store.history(po)
+
+    @app.post("/api/orders/{po}/links")
+    def link(po: str, body: Link) -> dict[str, Any]:
+        rows = {line["sku"]: line for line in review(po)["lines"]}
+        billed, ordered = rows.get(body.billed_sku), rows.get(body.po_sku)
+        if not billed or not billed["billed"] or not ordered or not ordered["ordered"]:
+            raise HTTPException(422, "Link a billed item to an ordered item")
+        store.link(po, body.billed_sku, body.po_sku)
+        return review(po)
+
+    @app.delete("/api/orders/{po}/links/{billed_sku:path}")
+    def unlink(po: str, billed_sku: str) -> dict[str, Any]:
+        store.unlink(po, billed_sku)
         return review(po)
 
     @app.get("/api/export.csv", response_class=PlainTextResponse)
     def export() -> str:
         out = io.StringIO()
         writer = csv.writer(out)
-        writer.writerow(["po", "code", "message", "decision", "note"])
+        writer.writerow(["po", "code", "message", "amount", "decision", "note"])
         for po in store.orders():
             for issue in review(po)["issues"]:
                 made = issue["review"] or {}
-                row = [po, issue["code"], issue["message"], made.get("decision", ""), made.get("note", "")]
+                row = [po, issue["code"], issue["message"], str(issue["amount"]),
+                       made.get("decision", ""), made.get("note", "")]
                 # Stop spreadsheet programs from running cell text as a formula.
                 writer.writerow(["'" + c if c.startswith(("=", "+", "-", "@")) else c for c in row])
         return out.getvalue()

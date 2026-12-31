@@ -1,10 +1,26 @@
 """Deterministic three-way matching. No model decides money."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal
 
+from rapidfuzz import fuzz
+
 from .records import Document, Item
+
+CENT = Decimal("0.01")
+ZERO = Decimal(0)
+SIMILAR_ENOUGH = 60
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    """A purchase order line that may be the same goods under another name. A person decides."""
+
+    billed_sku: str
+    po_sku: str
+    po_description: str
+    score: int
 
 
 @dataclass(frozen=True)
@@ -13,10 +29,69 @@ class Issue:
     sku: str
     message: str
     evidence: tuple[str, ...]
+    amount: Decimal = ZERO
+    suggestion: Suggestion | None = None
 
     @property
     def key(self) -> str:
         return f"{self.code}:{self.sku}"
+
+
+@dataclass(frozen=True)
+class Line:
+    """One row of the ordered / received / billed comparison."""
+
+    sku: str
+    description: str
+    ordered: Decimal
+    received: Decimal
+    billed: Decimal
+    agreed_price: Decimal | None
+    billed_price: Decimal | None
+
+
+def apply_links(documents: list[Document], links: dict[str, str]) -> list[Document]:
+    """Rename item codes that a person has confirmed are the same goods."""
+    return [
+        replace(d, items=tuple(replace(i, sku=links.get(i.sku, i.sku)) for i in d.items)) for d in documents
+    ]
+
+
+Grouped = dict[str, dict[str, list[tuple[Document, Item]]]]
+
+
+def _group(documents: list[Document]) -> Grouped:
+    lines: Grouped = defaultdict(lambda: defaultdict(list))
+    for document in documents:
+        for item in document.items:
+            lines[document.kind][item.sku].append((document, item))
+    return lines
+
+
+def _quantity(found: list[tuple[Document, Item]]) -> Decimal:
+    return sum((item.quantity for _, item in found), ZERO)
+
+
+def compare(documents: list[Document]) -> list[Line]:
+    lines = _group(documents)
+    skus = dict.fromkeys(sku for kind in ("po", "delivery", "invoice") for sku in lines[kind])
+    rows = []
+    for sku in skus:
+        everything = [pair for kind in ("po", "invoice", "delivery") for pair in lines[kind].get(sku, [])]
+        ordered = lines["po"].get(sku, [])
+        billed = lines["invoice"].get(sku, [])
+        rows.append(
+            Line(
+                sku,
+                everything[0][1].description,
+                _quantity(ordered),
+                _quantity(lines["delivery"].get(sku, [])),
+                _quantity(billed),
+                ordered[0][1].unit_price if ordered else None,
+                billed[0][1].unit_price if billed else None,
+            )
+        )
+    return rows
 
 
 def _cite(document: Document, item: Item) -> str:
@@ -24,8 +99,18 @@ def _cite(document: Document, item: Item) -> str:
     return f"{document.number} page {where.page} line {where.line}: {where.text}"
 
 
+def _money(value: Decimal) -> Decimal:
+    return value.quantize(CENT, ROUND_HALF_UP)
+
+
+def _line_total(item: Item) -> Decimal:
+    if item.amount is not None:
+        return item.amount
+    return _money(item.quantity * (item.unit_price or ZERO))
+
+
 def _document_issues(document: Document) -> list[Issue]:
-    """Problems inside one document: text we could not read, and a total that does not add up."""
+    """Problems inside one document: unreadable text, sums that do not add up, extra charges."""
     issues = []
     for line in document.unread:
         where = f"{document.number} page {line.page} line {line.line}"
@@ -33,75 +118,107 @@ def _document_issues(document: Document) -> list[Issue]:
         key = f"{document.number}-p{line.page}l{line.line}"
         issues.append(Issue("UNREAD_LINE", key, message, (f"{where}: {line.text}",)))
     if document.total is not None and all(i.unit_price is not None for i in document.items):
-        cent = Decimal("0.01")
-        added = sum(
-            (
-                i.amount if i.amount is not None
-                else (i.quantity * (i.unit_price or 0)).quantize(cent, ROUND_HALF_UP)
-                for i in document.items
-            ),
-            sum((c.amount for c in document.charges), Decimal(0)),
-        )
+        added = sum(map(_line_total, document.items), sum((c.amount for c in document.charges), ZERO))
         if added != document.total:
             message = f"{document.number} states total {document.total}, what was read adds to {added}"
-            issues.append(Issue("TOTAL_MISMATCH", document.number, message, ()))
-    for row in document.items:
-        if row.amount is None or row.unit_price is None:
+            gap = abs(document.total - added)
+            issues.append(Issue("TOTAL_MISMATCH", document.number, message, (), gap))
+    for item in document.items:
+        if item.amount is None or item.unit_price is None:
             continue
-        if abs(row.quantity * row.unit_price - row.amount) > Decimal("0.01"):
-            where = _cite(document, row)
-            key = f"{document.number}-p{row.evidence.page}l{row.evidence.line}"
-            message = f"{row.quantity} x {row.unit_price} is not {row.amount}; check the line"
-            issues.append(Issue("LINE_TOTAL", key, message, (where,)))
+        gap = abs(item.quantity * item.unit_price - item.amount)
+        if gap > CENT:
+            key = f"{document.number}-p{item.evidence.page}l{item.evidence.line}"
+            message = f"{item.quantity} x {item.unit_price} is not {item.amount}; check the line"
+            issues.append(Issue("LINE_TOTAL", key, message, (_cite(document, item),), _money(gap)))
     if document.kind == "invoice":
         for charge in document.charges:
             if charge.label in ("shipping", "freight"):
                 key = f"{document.number}-{charge.label}"
                 message = f"{charge.label} of {charge.amount} is billed on top of the items"
                 evidence = (f"{document.number} page {charge.evidence.page}: {charge.evidence.text}",)
-                issues.append(Issue("EXTRA_CHARGE", key, message, evidence))
+                issues.append(Issue("EXTRA_CHARGE", key, message, evidence, charge.amount))
     return issues
 
 
-def match(documents: list[Document], price_tolerance: Decimal = Decimal("0.01")) -> list[Issue]:
-    """Compare all documents that share one PO number."""
-    totals: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
-    lines: dict[str, dict[str, list[tuple[Document, Item]]]] = defaultdict(lambda: defaultdict(list))
-    for document in documents:
-        for item in document.items:
-            totals[document.kind][item.sku] += item.quantity
-            lines[document.kind][item.sku].append((document, item))
+def _duplicates(invoices: list[Document]) -> list[Issue]:
+    issues = []
+    numbers = [d.number for d in invoices]
+    for number in sorted({n for n in numbers if numbers.count(n) > 1}):
+        issues.append(Issue("DUPLICATE_INVOICE", number, f"Invoice {number} was uploaded twice", ()))
+    seen: dict[tuple[tuple[str, Decimal, Decimal | None], ...], str] = {}
+    for invoice in invoices:
+        content = tuple(sorted((i.sku, i.quantity, i.unit_price) for i in invoice.items))
+        first = seen.setdefault(content, invoice.number)
+        if first != invoice.number:
+            message = f"{invoice.number} bills exactly the same lines as {first}"
+            total = sum(map(_line_total, invoice.items), ZERO)
+            issues.append(Issue("POSSIBLE_DUPLICATE", invoice.number, message, (), total))
+    return issues
 
+
+def _suggest(sku: str, item: Item, lines: Grouped) -> Suggestion | None:
+    """Offer the most similar ordered line that has not been billed under its own code."""
+    best: Suggestion | None = None
+    for po_sku, found in lines["po"].items():
+        if po_sku in lines["invoice"]:
+            continue
+        other = found[0][1].description
+        score = round(fuzz.token_set_ratio(item.description.lower(), other.lower()))
+        if score >= SIMILAR_ENOUGH and (best is None or score > best.score):
+            best = Suggestion(sku, po_sku, other, score)
+    return best
+
+
+def match(documents: list[Document], price_tolerance: Decimal = CENT) -> list[Issue]:
+    """Compare all documents that share one PO number."""
+    lines = _group(documents)
     issues = [issue for document in documents for issue in _document_issues(document)]
     present = {document.kind for document in documents}
     for kind, label in (("po", "purchase order"), ("delivery", "delivery note"), ("invoice", "invoice")):
         if kind not in present:
             issues.append(Issue("MISSING_DOCUMENT", kind, f"No {label} uploaded", ()))
+    issues += _duplicates([d for d in documents if d.kind == "invoice"])
     if "invoice" not in present or "po" not in present:
         return issues
 
-    for sku, billed in totals["invoice"].items():
+    for sku, found in lines["invoice"].items():
         kinds = ("po", "delivery", "invoice")
         cited = tuple(_cite(d, i) for kind in kinds for d, i in lines[kind].get(sku, []))
-        if sku not in totals["po"]:
-            issues.append(Issue("NOT_ORDERED", sku, f"{sku} is billed but was never ordered", cited))
+        billed = _quantity(found)
+        price = found[0][1].unit_price or ZERO
+        if sku not in lines["po"]:
+            message = f"{sku} is billed but was never ordered"
+            total = sum((_line_total(i) for _, i in found), ZERO)
+            suggestion = _suggest(sku, found[0][1], lines)
+            issues.append(Issue("NOT_ORDERED", sku, message, cited, total, suggestion))
             continue
-        ordered = totals["po"][sku]
-        received = totals["delivery"].get(sku, Decimal(0))
+        ordered = _quantity(lines["po"][sku])
+        received = _quantity(lines["delivery"].get(sku, []))
         if billed > ordered:
-            issues.append(Issue("OVER_ORDER", sku, f"Billed {billed}, ordered {ordered}", cited))
+            message = f"Billed {billed}, ordered {ordered}"
+            issues.append(Issue("OVER_ORDER", sku, message, cited, _money((billed - ordered) * price)))
         if "delivery" in present and billed > received:
-            issues.append(Issue("SHORT_DELIVERY", sku, f"Billed {billed}, received {received}", cited))
+            message = f"Billed {billed}, received {received}"
+            issues.append(Issue("SHORT_DELIVERY", sku, message, cited, _money((billed - received) * price)))
         agreed = {i.unit_price for _, i in lines["po"][sku] if i.unit_price is not None}
-        for _, item in lines["invoice"][sku]:
-            assert item.unit_price is not None
-            if all(abs(item.unit_price - price) > price_tolerance for price in agreed):
-                expected = ", ".join(str(price) for price in sorted(agreed))
-                message = f"Billed at {item.unit_price}, agreed {expected}"
-                issues.append(Issue("PRICE_MISMATCH", sku, message, cited))
-                break
-
-    numbers = [d.number for d in documents if d.kind == "invoice"]
-    for number in sorted({n for n in numbers if numbers.count(n) > 1}):
-        issues.append(Issue("DUPLICATE_INVOICE", number, f"Invoice {number} was uploaded twice", ()))
+        wrong = [
+            i for _, i in found
+            if i.unit_price is not None
+            and all(abs(i.unit_price - p) > price_tolerance for p in agreed)
+        ]
+        if wrong:
+            expected = ", ".join(str(p) for p in sorted(agreed))
+            message = f"Billed at {wrong[0].unit_price}, agreed {expected}"
+            over = sum((((i.unit_price or ZERO) - max(agreed)) * i.quantity for i in wrong), ZERO)
+            issues.append(Issue("PRICE_MISMATCH", sku, message, cited, _money(max(over, ZERO))))
     return issues
+
+
+def at_risk(issues: list[Issue]) -> Decimal:
+    """Money that should be checked before paying. Overlapping reasons on one item count once."""
+    per_item: dict[str, Decimal] = {}
+    for issue in issues:
+        if issue.code not in ("TOTAL_MISMATCH", "LINE_TOTAL"):
+            per_item[issue.sku] = max(per_item.get(issue.sku, ZERO), issue.amount)
+    return sum(per_item.values(), ZERO)

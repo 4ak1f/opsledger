@@ -1,0 +1,6 @@
+INVOICE
+Invoice Number: INV-9002
+PO Reference: PO-1002
+PMP-200 Centrifugal water pump 4 310.00
+HOSE25 Hose braided 25 mm 40 6.75
+Freight $85.00

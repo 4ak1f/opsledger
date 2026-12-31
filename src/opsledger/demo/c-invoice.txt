@@ -1,0 +1,5 @@
+INVOICE
+Invoice Number: INV-9003
+PO Reference: PO-1003
+GLV-001 Safety gloves pair 200 1.40
+Total 280.00

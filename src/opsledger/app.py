@@ -9,8 +9,8 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from .extract import ExtractError
 from .match import match
+from .reader import ExtractError
 from .store import Store
 
 MAX_BYTES = 5 * 1024 * 1024

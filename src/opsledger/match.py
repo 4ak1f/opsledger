@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from .extract import Document, Item
+from .records import Document, Item
 
 
 @dataclass(frozen=True)
@@ -35,12 +35,31 @@ def _document_issues(document: Document) -> list[Issue]:
     if document.total is not None and all(i.unit_price is not None for i in document.items):
         cent = Decimal("0.01")
         added = sum(
-            ((i.quantity * (i.unit_price or 0)).quantize(cent, ROUND_HALF_UP) for i in document.items),
-            Decimal(0),
+            (
+                i.amount if i.amount is not None
+                else (i.quantity * (i.unit_price or 0)).quantize(cent, ROUND_HALF_UP)
+                for i in document.items
+            ),
+            sum((c.amount for c in document.charges), Decimal(0)),
         )
         if added != document.total:
-            message = f"{document.number} states total {document.total}, its read lines add to {added}"
+            message = f"{document.number} states total {document.total}, what was read adds to {added}"
             issues.append(Issue("TOTAL_MISMATCH", document.number, message, ()))
+    for row in document.items:
+        if row.amount is None or row.unit_price is None:
+            continue
+        if abs(row.quantity * row.unit_price - row.amount) > Decimal("0.01"):
+            where = _cite(document, row)
+            key = f"{document.number}-p{row.evidence.page}l{row.evidence.line}"
+            message = f"{row.quantity} x {row.unit_price} is not {row.amount}; check the line"
+            issues.append(Issue("LINE_TOTAL", key, message, (where,)))
+    if document.kind == "invoice":
+        for charge in document.charges:
+            if charge.label in ("shipping", "freight"):
+                key = f"{document.number}-{charge.label}"
+                message = f"{charge.label} of {charge.amount} is billed on top of the items"
+                evidence = (f"{document.number} page {charge.evidence.page}: {charge.evidence.text}",)
+                issues.append(Issue("EXTRA_CHARGE", key, message, evidence))
     return issues
 
 

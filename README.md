@@ -1,6 +1,6 @@
 # OpsLedger
 
-**Status:** v0.2.0. Tested on synthetic documents only.
+**Status:** v0.3.0. Early: see [measured results](docs/RESULTS.md). Tested on synthetic documents only.
 
 Matches purchase orders, delivery notes and invoices, and shows the exact source line behind every exception.
 It never pays anything, writes to accounting software or sends messages.
@@ -29,7 +29,11 @@ flowchart LR
 
 ## Limitations
 
-- Expects one simple layout: heading, numbers, then `SKU description quantity [unit price]` per line.
-  A line in another format is reported as `UNREAD_LINE` for a person to check. See [the plan](docs/PLAN.md).
-- Scanned documents are not supported yet (no OCR). No currencies, tax or units of measure.
-- No login. It listens on your own computer only; do not expose it to a network.
+- English only. Dutch, German and French invoices in our test set were not imported.
+- Item tables need a header row naming the description and a quantity, price or amount column.
+  Without one, only `SKU description quantity price` lines are read and the rest are reported.
+- OCR has only been tested on a clean generated image, not on real scans or photographs.
+- Items without a SKU are matched by identical description.
+- No currency conversion or units of measure. No login: it listens on your own computer only.
+
+Scanned files need [Tesseract](https://github.com/tesseract-ocr/tesseract) installed.

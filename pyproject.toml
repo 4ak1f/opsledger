@@ -4,12 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "opsledger"
-version = "0.2.0"
+version = "0.3.0"
 description = "Match purchase orders, delivery notes and invoices with line-level evidence"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["fastapi", "uvicorn", "python-multipart", "pypdf"]
+dependencies = ["fastapi", "uvicorn", "python-multipart", "pdfplumber", "pytesseract", "pillow"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "mypy", "httpx", "reportlab", "types-reportlab"]
@@ -27,3 +27,7 @@ ignore = ["B008"]
 [tool.mypy]
 strict = true
 files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["pytesseract", "pdfplumber"]
+ignore_missing_imports = true

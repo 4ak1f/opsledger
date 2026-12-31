@@ -1,66 +1,77 @@
 """Read business documents into typed records, keeping where each value came from."""
 
-import io
 import re
-from dataclasses import dataclass
+from dataclasses import replace
 from decimal import Decimal
 
-from pypdf import PdfReader
+from .money import amounts, to_decimal
+from .reader import ExtractError, Row, read_rows
+from .records import Charge, Document, Evidence, Item
+from .table import Column, header, item, split
 
-KINDS = {"PURCHASE ORDER": "po", "DELIVERY NOTE": "delivery", "INVOICE": "invoice"}
+__all__ = ["Document", "Evidence", "ExtractError", "Item", "extract"]
+
 LINE_RE = re.compile(
     r"^(?P<sku>[A-Z0-9][A-Z0-9-]{2,})\s+(?P<desc>.+?)\s+(?P<qty>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"(?:\s+(?P<price>\d[\d,]*\.\d{2}))?$"
 )
-NUMBER_RE = re.compile(r"^(?:Document|Invoice|PO|Delivery Note) (?:No|Number)\s*:\s*(\S+)$", re.I)
-PO_REF_RE = re.compile(r"^PO Reference\s*:\s*(\S+)$", re.I)
-
-
-TOTAL_RE = re.compile(r"^(?:Grand )?Total\s*:?\s*(\d[\d,]*\.\d{2})$", re.I)
-# Lines that are known to carry no item. Anything else that is not understood is reported.
+REFERENCE = r"([A-Z0-9_/-]*\d[A-Z0-9_/-]*)"
+PO_RE = re.compile(
+    rf"\b(?:po reference|po number|po no\.?|po #|customer po|purchase order(?: number| no\.?| #)?)"
+    rf"\s*[:#][:#\s]*{REFERENCE}",
+    re.I,
+)
+NUMBER_RES = (
+    re.compile(
+        rf"\b(?:invoice|delivery note|packing slip|document)\s*(?:number|no\b\.?|#)[:#\s]*{REFERENCE}", re.I
+    ),
+    re.compile(r"\binvoice\s+([A-Z]{2,}[/_-][A-Z0-9_/-]*\d)", re.I),
+    re.compile(r"^#\s*([A-Z0-9_/-]*\d[A-Z0-9_/-]*)$", re.I),
+)
+# Lower rank wins when a document states several totals.
+TOTALS = (
+    (0, r"grand total|total ttc"),
+    (1, r"total(?! ht\b| tax| vat| amount due| due)"),
+    (2, r"total amount due|total due|amount due"),
+    (3, r"balance due"),
+)
+CHARGE_RE = re.compile(r"^(tax|sales tax|vat|gst|cgst|sgst|igst|shipping|freight|discount)\b", re.I)
+SUBTOTAL_RE = re.compile(r"^(sub ?-?total|total ht)\b", re.I)
+# A charge ends in an amount with two decimals, which keeps tax registration numbers out.
+MONEY_END_RE = re.compile(r"[.,]\d{2}\s*(?:[€£₹]|EUR|USD|INR)?$")
+PERCENT_RE = re.compile(r"\d+(?:[.,]\d+)?\s*%")
+SECTION_RE = re.compile(r"^-{2,}.*-{2,}$")
 IGNORE_RE = re.compile(r"^(?:(?:Date|Supplier|Buyer)\s*:.*|SKU\s+Description\s+.*|[-=_ ]+)$", re.I)
 
 
-class ExtractError(ValueError):
-    """The document could not be understood; nothing is guessed."""
+def kind_of(rows: list[Row]) -> str:
+    texts = [r.text.lower() for r in rows]
+    if any(re.match(r"(delivery note|packing slip)(?!.*\b(ref|reference)\b)", t) for t in texts):
+        return "delivery"
+    if any(re.fullmatch(r"(.* )?purchase order( .{0,20})?", t) and ":" not in t for t in texts):
+        return "po"
+    if any(re.search(r"\bpro ?forma\b", t) for t in texts):
+        raise ExtractError("A pro forma invoice is not a bill; it was not imported")
+    return "invoice" if any(re.search(r"invoice|\bbill\b", t) for t in texts) else ""
 
 
-@dataclass(frozen=True)
-class Evidence:
-    page: int
-    line: int
-    text: str
+def document_number(rows: list[Row]) -> str:
+    for pattern in NUMBER_RES:
+        for row in rows:
+            if match := pattern.search(row.text):
+                return match[1]
+    return ""
 
 
-@dataclass(frozen=True)
-class Item:
-    sku: str
-    description: str
-    quantity: Decimal
-    unit_price: Decimal | None
-    evidence: Evidence
-
-
-@dataclass(frozen=True)
-class Document:
-    kind: str
-    number: str
-    po_number: str
-    items: tuple[Item, ...]
-    total: Decimal | None = None
-    unread: tuple[Evidence, ...] = ()
-
-
-def pages_of(name: str, data: bytes) -> list[str]:
-    if name.lower().endswith(".pdf"):
-        try:
-            return [page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages]
-        except Exception as error:
-            raise ExtractError(f"{name}: not a readable PDF") from error
-    try:
-        return data.decode("utf-8").split("\f")
-    except UnicodeDecodeError as error:
-        raise ExtractError(f"{name}: only text-based PDF and UTF-8 text are supported") from error
+def stated_total(rows: list[Row]) -> Decimal | None:
+    found: list[tuple[int, int, Decimal]] = []
+    for position, row in enumerate(rows):
+        for rank, words in TOTALS:
+            if re.match(rf"(?:{words})\b", row.text, re.I):
+                if values := amounts(row.text):
+                    found.append((rank, position, values[-1]))
+                break
+    return min(found)[2] if found else None
 
 
 def _ambiguous(match: re.Match[str]) -> bool:
@@ -68,45 +79,91 @@ def _ambiguous(match: re.Match[str]) -> bool:
     return match["price"] is None and bool(re.search(r"(?:^|\s)\d[\d,.]*$", match["desc"]))
 
 
+def _plain_line(row: Row) -> Item | None:
+    match = LINE_RE.match(row.text)
+    if not match or _ambiguous(match) or match["desc"].endswith(":"):
+        return None
+    price = match["price"]
+    return Item(
+        match["sku"],
+        match["desc"],
+        to_decimal(match["qty"]),
+        to_decimal(price) if price else None,
+        Evidence(row.page, row.line, row.text),
+    )
+
+
+def _charge_amounts(text: str) -> list[Decimal]:
+    return amounts(PERCENT_RE.sub(" ", text)) if MONEY_END_RE.search(text) else []
+
+
+def _is_field(text: str) -> bool:
+    return bool(
+        PO_RE.search(text)
+        or any(p.search(text) for p in NUMBER_RES)
+        or IGNORE_RE.match(text)
+        or text.upper() in ("PURCHASE ORDER", "DELIVERY NOTE", "INVOICE")
+        or any(re.match(rf"(?:{words})\b", text, re.I) for _, words in TOTALS)
+    )
+
+
 def extract(name: str, data: bytes) -> Document:
-    kind = number = po_number = ""
+    rows = read_rows(name, data)
+    kind = kind_of(rows)
+    if not kind:
+        raise ExtractError(f"{name}: no purchase order, delivery note or invoice heading")
+    number = document_number(rows)
+    references = [m[1] for row in rows if (m := PO_RE.search(row.text))]
+    po_number = references[0] if references else ""
+    if kind == "po":
+        number = number or po_number
+        po_number = po_number or number
+    if not number:
+        raise ExtractError(f"{name}: missing document number")
+
+    tabular = any(header(row) for row in rows)
+    columns: tuple[Column, ...] = ()
+    summary = False
     items: list[Item] = []
     unread: list[Evidence] = []
-    total: Decimal | None = None
-    for page_number, page in enumerate(pages_of(name, data), start=1):
-        for line_number, raw in enumerate(page.splitlines(), start=1):
-            text = " ".join(raw.split())
-            if not kind and text.upper() in KINDS:
-                kind = KINDS[text.upper()]
-            elif match := PO_REF_RE.match(text):
-                po_number = match[1]
-            elif match := NUMBER_RE.match(text):
-                number = match[1]
-            elif match := TOTAL_RE.match(text):
-                total = Decimal(match[1].replace(",", ""))
-            elif not text or IGNORE_RE.match(text):
-                continue
-            elif (match := LINE_RE.match(text)) and not _ambiguous(match):
-                price = match["price"]
-                items.append(
-                    Item(
-                        match["sku"],
-                        match["desc"],
-                        Decimal(match["qty"].replace(",", "")),
-                        Decimal(price.replace(",", "")) if price else None,
-                        Evidence(page_number, line_number, text),
-                    )
-                )
+    charges: list[Charge] = []
+    for row in rows:
+        if not row.text:
+            continue
+        here = Evidence(row.page, row.line, row.text)
+        if tabular and (found := header(row)):
+            columns, summary = found, False
+        elif (charge := CHARGE_RE.match(row.text)) and (money := _charge_amounts(row.text)):
+            sign = -1 if charge[1].lower() == "discount" else 1
+            charges.append(Charge(charge[1].lower(), sign * abs(money[-1]), here))
+            summary = True
+        elif SUBTOTAL_RE.match(row.text) or SECTION_RE.match(row.text):
+            continue  # sections have their own subtotals; more items may follow
+        elif _is_field(row.text):
+            summary = summary or bool(columns and amounts(row.text) and not PO_RE.search(row.text))
+        elif not tabular:
+            if (line := _plain_line(row)) and (kind == "delivery" or line.unit_price is not None):
+                items.append(line)
             else:
-                unread.append(Evidence(page_number, line_number, text))
-    if not kind:
-        raise ExtractError(f"{name}: no PURCHASE ORDER, DELIVERY NOTE or INVOICE heading")
-    if kind == "po":
-        po_number = po_number or number
-    if not number or not po_number:
-        raise ExtractError(f"{name}: missing document number or PO reference")
+                unread.append(here)
+        elif columns:
+            sku, description, values = split(row, columns)
+            if summary:
+                if len(values) >= 2:
+                    unread.append(here)
+            elif values and (line := item(row, sku, description, values)):
+                items.append(line)
+            elif items and not values and not re.search(r"\d", row.text):
+                joined = f"{items[-1].description} {row.text}"
+                items[-1] = replace(items[-1], description=joined)
+            else:
+                unread.append(here)
+
     if not items:
         raise ExtractError(f"{name}: no line items found")
-    if kind != "delivery" and any(item.unit_price is None for item in items):
+    if kind != "delivery" and any(line.unit_price is None for line in items):
         raise ExtractError(f"{name}: a line has no unit price")
-    return Document(kind, number, po_number, tuple(items), total, tuple(unread))
+    po_number = (po_number or f"NO-PO-{number}").replace("/", "-")
+    return Document(
+        kind, number, po_number, tuple(items), stated_total(rows), tuple(unread), tuple(charges)
+    )

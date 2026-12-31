@@ -69,8 +69,8 @@ def codes(*documents) -> list[str]:
 
 
 def test_unfamiliar_line_is_reported_not_skipped():
-    document = read("A-100 Bolt 1 2.00\nFreight charge USD 45\n")
-    assert [u.text for u in document.unread] == ["Freight charge USD 45"]
+    document = read("A-100 Bolt 1 2.00\nHandling fee USD 45\n")
+    assert [u.text for u in document.unread] == ["Handling fee USD 45"]
     assert "UNREAD_LINE" in codes(document)
 
 

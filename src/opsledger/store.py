@@ -5,6 +5,7 @@ with a single conditional update, which is safe with several workers on either d
 """
 
 import re
+import secrets
 import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -30,8 +31,9 @@ from sqlalchemy import (
     text,
     update,
 )
+from sqlalchemy.exc import IntegrityError
 
-from . import corrections
+from . import auth, corrections
 from .extract import Document, ExtractError, extract
 
 metadata = MetaData()
@@ -88,6 +90,27 @@ LEARNED = Table(
     Column("kind", String(12), primary_key=True),
     Column("key", String(700), primary_key=True),
     Column("value", String(700)),
+)
+USERS = Table(
+    "users", metadata,
+    Column("name", String(100), primary_key=True),
+    Column("role", String(10)),
+    Column("password", String(200)),
+)
+SESSIONS = Table(
+    "sessions", metadata,
+    Column("token", String(100), primary_key=True),
+    Column("name", String(100)),
+    Column("expires", Float),
+)
+AUDIT = Table(
+    "audit", metadata,
+    Column("number", Integer, primary_key=True, autoincrement=False),
+    Column("at", String(30)),
+    Column("who", String(100)),
+    Column("action", String(60)),
+    Column("detail", Text),
+    Column("hash", String(64)),
 )
 # Columns added after the first release, with the SQL that adds them to an older database.
 ADDED = {("decisions", "seen"): "TEXT DEFAULT ''", ("decisions", "seq"): "BIGINT",
@@ -298,6 +321,70 @@ class Store:
     def links(self, order: str) -> dict[str, str]:
         query = select(LINKS).where(LINKS.c.po.in_([order, order.split("~")[0]])).order_by(LINKS.c.po)
         return {row.billed_sku: row.po_sku for row in self._all(query)}
+
+    # People
+
+    def add_user(self, name: str, role: str, password: str) -> None:
+        if role not in auth.ROLES or not name.strip() or len(password) < 8:
+            raise ValueError("A user needs a name, a role (clerk or manager) and 8 or more characters")
+        self._change(delete(USERS).where(USERS.c.name == name))
+        self._change(delete(SESSIONS).where(SESSIONS.c.name == name))
+        self._change(insert(USERS).values(name=name, role=role, password=auth.hash_password(password)))
+        self.record("command line", "set user", f"{name} as {role}")
+
+    def has_users(self) -> bool:
+        return bool(self._all(select(USERS.c.name).limit(1)))
+
+    def login(self, name: str, password: str) -> str | None:
+        rows = self._all(select(USERS.c.password).where(USERS.c.name == name))
+        # Hash even for an unknown name, so the time taken does not reveal which names exist.
+        stored = rows[0].password if rows else auth.hash_password("nobody")
+        if not auth.password_matches(password, stored) or not rows:
+            self.record(name[:100], "sign-in refused", "")
+            return None
+        token = secrets.token_urlsafe(32)
+        expires = time.time() + auth.SESSION_SECONDS
+        self._change(delete(SESSIONS).where(SESSIONS.c.expires < time.time()))
+        self._change(insert(SESSIONS).values(token=token, name=name, expires=expires))
+        self.record(name, "signed in", "")
+        return token
+
+    def logout(self, token: str) -> None:
+        self._change(delete(SESSIONS).where(SESSIONS.c.token == token))
+
+    def who(self, token: str) -> tuple[str, str] | None:
+        """(name, role) of a live session."""
+        query = select(USERS.c.name, USERS.c.role).join(SESSIONS, SESSIONS.c.name == USERS.c.name)
+        rows = self._all(query.where(SESSIONS.c.token == token, SESSIONS.c.expires > time.time()))
+        return (rows[0].name, rows[0].role) if rows else None
+
+    # The log
+
+    def record(self, who: str, action: str, detail: str) -> None:
+        for _ in range(20):  # another process may take the next number first
+            last = self._all(select(AUDIT.c.number, AUDIT.c.hash).order_by(AUDIT.c.number.desc()).limit(1))
+            number, previous = (last[0].number + 1, last[0].hash) if last else (1, "")
+            at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                self._change(insert(AUDIT).values(
+                    number=number, at=at, who=who, action=action, detail=detail,
+                    hash=auth.entry_hash(previous, at, who, action, detail),
+                ))
+                return
+            except IntegrityError:
+                continue
+        raise RuntimeError("Could not write the log")
+
+    def audit(self) -> tuple[list[dict[str, Any]], int]:
+        """Every entry, and the number of the first one that does not check out (0 if all do)."""
+        entries = [dict(r._mapping) for r in self._all(select(AUDIT).order_by(AUDIT.c.number))]
+        previous = ""
+        for position, e in enumerate(entries, start=1):
+            expected = auth.entry_hash(previous, e["at"], e["who"], e["action"], e["detail"])
+            if e["number"] != position or e["hash"] != expected:
+                return entries, position
+            previous = e["hash"]
+        return entries, 0
 
     # The reading queue
 

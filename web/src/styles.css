@@ -87,3 +87,8 @@ dialog.source::backdrop { background: rgb(0 0 0 / 0.5); }
 .fields { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .fields label { display: grid; font-size: 12px; color: var(--soft); flex: 1 1 120px; }
 dialog.source small { display: block; }
+.signin { display: grid; gap: 12px; max-width: 320px; margin: 15vh auto; padding: 24px; }
+.signin label { display: grid; font-size: 13px; color: var(--soft); }
+.who { text-align: right; max-width: 1120px; margin: 8px auto 0; padding: 0 24px; font-size: 13px; color: var(--soft); }
+.dispute { margin-top: 16px; }
+.dispute textarea { display: block; width: 100%; margin: 8px 0; padding: 12px; font: 13px/1.6 "IBM Plex Mono", monospace; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }

@@ -50,6 +50,8 @@ export function OrderView({ order, run }: { order: Order; run: Run }) {
       {order.issues.map((issue) => <Finding key={issue.key} issue={issue} base={base} run={run} show={setOpen} />)}
       {open && <SourceViewer key={`${open.file_id}:${open.page}:${open.line}`} source={open} run={run} close={() => setOpen(null)} />}
 
+      <Dispute base={base} issues={order.issues} />
+
       <h3>Documents</h3>
       <ul className="documents">
         {order.documents.map((d) => (
@@ -81,6 +83,30 @@ function SupplierName({ order, run }: { order: Order; run: Run }) {
       <input id="supplier" value={name} maxLength={200} placeholder="Not stated on the documents" onChange={(e) => setName(e.target.value)} />
       {name.trim() !== order.supplier && <button>Save</button>}
     </form>
+  );
+}
+
+function Dispute({ base, issues }: { base: string; issues: Issue[] }) {
+  const [text, setText] = useState("");
+  const [copied, setCopied] = useState(false);
+  if (!issues.some((i) => i.review && i.review.decision !== "approve")) return null;
+  const write = async () => {
+    setCopied(false);
+    setText(await (await fetch(`${base}/dispute`)).text());
+  };
+  return (
+    <div className="dispute">
+      <button onClick={() => void write()}>Draft a note to the supplier</button>
+      {text && (
+        <>
+          <textarea aria-label="Draft note" rows={14} value={text} onChange={(e) => setText(e.target.value)} />
+          <button onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}>
+            {copied ? "Copied" : "Copy"}
+          </button>
+          <small> Nothing is sent from here.</small>
+        </>
+      )}
+    </div>
   );
 }
 

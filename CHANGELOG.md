@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0
+
+- Optional sign-in with clerk and manager roles; clerks approve only up to a limit.
+- A log of changes where each entry is sealed with the one before, so edits and gaps show.
+- Intake from a watched folder (`--inbox`) or unread mail (`--fetch-mail`).
+- Drafts a note to the supplier from the findings you rejected or queried. It sends nothing.
+
 ## 0.9.0
 
 - Learns per supplier from your corrections: confirmed item codes, kinds of line that are not items, and

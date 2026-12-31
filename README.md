@@ -1,6 +1,6 @@
 # OpsLedger
 
-**Status:** v0.9.0. Early: on 300 real advertising invoices it had not been tuned on, it found 73% of item lines and got 77% of what it read right. See [measured results](docs/RESULTS.md) before relying on it.
+**Status:** v0.10.0. Early: on 300 real advertising invoices it had not been tuned on, it found 73% of item lines and got 77% of what it read right. See [measured results](docs/RESULTS.md) before relying on it.
 
 Matches purchase orders, delivery notes and invoices, and shows the exact source line behind every exception.
 It never pays anything, writes to accounting software or sends messages.
@@ -33,7 +33,15 @@ python -m opsledger --db postgresql://user:password@localhost/opsledger   # inst
 python -m opsledger --worker --db postgresql://user:password@localhost/opsledger   # an extra reader
 ```
 
-The address can also come from `OPSLEDGER_DATABASE_URL`. There are no logins yet: keep it on your own machine.
+The address can also come from `OPSLEDGER_DATABASE_URL`. 
+
+```sh
+python -m opsledger --add-user meera --role manager       # asks for a password; sign-in is then required
+python -m opsledger --inbox path/to/folder                # read whatever is dropped there
+python -m opsledger --fetch-mail                          # queue attachments of unread mail
+```
+
+The server listens on your own machine only. Sign-in has not been hardened for use over a network.
 
 ## Design
 

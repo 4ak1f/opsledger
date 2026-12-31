@@ -3,6 +3,7 @@
 import csv
 import io
 import threading
+import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -18,7 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import pages
+from . import dispute, intake, pages
+from .auth import SESSION_SECONDS
 from .corrections import number, pattern
 from .match import Issue, apply_links, at_risk, compare, cross_order_duplicates, match, price_history
 from .reader import ExtractError
@@ -51,17 +53,30 @@ class Correction(BaseModel):
     unit_price: str = Field(default="", max_length=30)
 
 
+class Login(BaseModel):
+    name: str = Field(max_length=100)
+    password: str = Field(max_length=200)
+
+
 class Supplier(BaseModel):
     supplier: str = Field(max_length=200)
 
 
-def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -> FastAPI:
-    """With work=False, queued files wait for a separate `opsledger --worker` process."""
+def create_app(
+    database: str | Path = Path("opsledger.db"), work: bool = True, inbox: Path | None = None,
+    approval_limit: Decimal = Decimal(100),
+) -> FastAPI:
+    """With work=False, queued files wait for a separate `opsledger --worker` process.
+
+    Once a user exists, everyone must sign in, and a clerk may only approve amounts up to the limit.
+    """
     store = Store(database)
     wake, stop = threading.Event(), threading.Event()
 
     def worker() -> None:
         while not stop.is_set():
+            if inbox:
+                intake.from_folder(store, inbox)
             if not store.work_one():
                 wake.wait(2)
                 wake.clear()
@@ -78,6 +93,7 @@ def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -
             thread.join(timeout=5)
 
     app = FastAPI(title="OpsLedger", lifespan=lifespan)
+    failures: dict[str, list[float]] = {}
 
     @app.middleware("http")
     async def same_origin(
@@ -88,6 +104,20 @@ def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -
         if request.method != "GET" and origin and urlsplit(origin).netloc != request.headers.get("host"):
             return JSONResponse({"detail": "Cross-site request refused"}, status_code=403)
         return await call_next(request)
+
+    @app.middleware("http")
+    async def signed_in(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        user = store.who(request.cookies.get("session", ""))
+        request.state.who, request.state.role = user or ("local", "manager")
+        open_paths = ("/", "/api/login", "/api/me")
+        path = request.url.path
+        if path.startswith("/api") and path not in open_paths and not user and store.has_users():
+            return JSONResponse({"detail": "Sign in first"}, status_code=401)
+        response = await call_next(request)
+        if request.method != "GET" and path.startswith("/api") and path != "/api/login":
+            if response.status_code < 400:
+                store.record(request.state.who, f"{request.method} {path}", "")
+        return response
 
     # Only answer to local names, which blocks DNS rebinding.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
@@ -293,12 +323,20 @@ def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -
         return {"forgotten": True}
 
     @app.post("/api/orders/{key}/decisions")
-    def decide(key: str, body: Decision) -> dict[str, Any]:
+    def decide(key: str, body: Decision, request: Request) -> dict[str, Any]:
         order = known(key)
-        messages = {issue["key"]: issue["message"] for issue in review(order)["issues"]}
-        if body.issue not in messages:
+        found = {issue["key"]: issue for issue in review(order)["issues"]}
+        if body.issue not in found:
             raise HTTPException(404, "No such issue on this PO")
-        store.decide(key, body.issue, body.decision, body.note, messages[body.issue])
+        issue = found[body.issue]
+        too_much = issue["amount"] > approval_limit and request.state.role != "manager"
+        if body.decision == "approve" and too_much:
+            raise HTTPException(403, f"A manager must approve amounts above {approval_limit}")
+        note = body.note
+        if request.state.who != "local":
+            note = f"{note} [{request.state.who}]".strip()
+        store.decide(key, body.issue, body.decision, note, issue["message"])
+        store.record(request.state.who, f"{body.decision} finding", f"{key} {body.issue} {body.note}")
         return review(order)
 
     @app.get("/api/orders/{key}/history")
@@ -322,6 +360,42 @@ def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -
         store.unlink(key, billed_sku)
         store.forget(supplier_key(order.supplier), "alias", billed_sku)
         return review(known(key))
+
+    @app.post("/api/login")
+    def login(body: Login, response: Response) -> dict[str, str]:
+        name = body.name.strip()
+        recent = [t for t in failures.get(name, []) if t > time.monotonic() - 300]
+        if len(recent) >= 5:
+            raise HTTPException(429, "Too many tries. Wait five minutes.")
+        token = store.login(name, body.password)
+        if not token:
+            failures[name] = [*recent, time.monotonic()]
+            raise HTTPException(401, "Wrong name or password")
+        failures.pop(name, None)
+        response.set_cookie("session", token, httponly=True, samesite="strict", max_age=SESSION_SECONDS)
+        return {"name": name}
+
+    @app.post("/api/logout")
+    def logout(request: Request, response: Response) -> dict[str, bool]:
+        store.logout(request.cookies.get("session", ""))
+        response.delete_cookie("session")
+        return {"signed_out": True}
+
+    @app.get("/api/me")
+    def me(request: Request) -> dict[str, Any]:
+        needed = store.has_users()
+        user = store.who(request.cookies.get("session", ""))
+        return {"sign_in_needed": needed and not user, "name": user[0] if user else "",
+                "role": user[1] if user else ""}
+
+    @app.get("/api/audit")
+    def audit() -> dict[str, Any]:
+        entries, broken = store.audit()
+        return {"entries": entries[-200:], "broken_at": broken}
+
+    @app.get("/api/orders/{key}/dispute", response_class=PlainTextResponse)
+    def dispute_note(key: str) -> str:
+        return dispute.draft(review(known(key)))
 
     @app.get("/api/export.csv", response_class=PlainTextResponse)
     def export() -> str:

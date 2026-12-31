@@ -1,9 +1,11 @@
 """Read business documents into typed records, keeping where each value came from."""
 
+import os
 import re
 from dataclasses import replace
 from decimal import Decimal
 
+from .assist import Ask, choose, local_model
 from .checks import currency, gstins
 from .corrections import pattern as line_shape
 from .lines import MONEY, adds_up, candidates, line_sum
@@ -235,10 +237,16 @@ def _is_field(text: str) -> bool:
 
 
 def extract(name: str, data: bytes) -> Document:
-    return from_rows(name, read_rows(name, data))
+    return from_rows(name, read_rows(name, data), _model())
 
 
-def from_rows(name: str, rows: list[Row]) -> Document:
+def _model() -> Ask | None:
+    """Off unless OPSLEDGER_MODEL_URL points at a model running on this machine."""
+    url = os.environ.get("OPSLEDGER_MODEL_URL", "")
+    return local_model(url, os.environ.get("OPSLEDGER_MODEL", "qwen2.5:1.5b")) if url else None
+
+
+def from_rows(name: str, rows: list[Row], ask: Ask | None = None) -> Document:
     """The same reading, starting from rows already taken from the file."""
     kind = kind_of(rows)
     if not kind:
@@ -310,6 +318,12 @@ def from_rows(name: str, rows: list[Row]) -> Document:
             items, unread = better, []
         elif closer := _closer(items, readings, total, extra):
             items, unread = closer, []
+    if ask and total is not None and not adds_up(items, total, extra):
+        try:
+            if chosen := choose(rows, ask, total - extra):
+                items, unread = chosen, []
+        except (OSError, KeyError, ValueError):
+            pass  # no model answering: the fixed rules' reading stands, with its warnings
     if adds_up(items, total, extra):
         unread = []  # nothing with money can be missing: these are sub-rows and remarks
     if not items:

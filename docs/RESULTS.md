@@ -27,6 +27,25 @@ not label. Roughly one read line in four is wrong, so these readings need a pers
 
 To repeat: clone the dataset and run `python scripts/adbuy.py vrdu/ad-buy-form test`.
 
+## Local AI model, 31 Dec 2026, version 0.12.0: no measured benefit
+
+The idea: where the rules cannot reconcile a document with its total, a model on your own machine picks
+which rows are items; the rules still read the figures, and the pick is used only if it adds up.
+
+Sample: 12 of the 63 VRDU test documents whose total the rules could not reconcile (seed 1), CPU only.
+
+| Model | Picks accepted | Lines found | Time per document |
+|---|---|---|---|
+| Rules alone | - | 55 of 159 | - |
+| Qwen2.5 1.5B (4-bit) | 0 | 55 of 159 | about 6 s |
+| Qwen2.5 3B (4-bit) | 0 | 55 of 159 | about 10 s |
+
+On development documents the 1.5B model tended to list every line it was shown. The total check rejected
+those answers, so nothing got worse, but nothing got better either. The feature stays **off** unless
+`OPSLEDGER_MODEL_URL` is set. A larger or vision model might do better; that has not been tried.
+
+To repeat: `python scripts/assist_eval.py vrdu/ad-buy-form model.gguf 12`.
+
 ## German and French invoices, 31 Dec 2026, version 0.11.0
 
 The real non-English PDFs available are few: from invoice2data's test files, one German and two French.

@@ -12,17 +12,22 @@ Rule: free and open-source tools only. A stage is done when its tests pass and i
   receipts with line items). No labelled public purchase order or delivery note set was found, so matching
   must be tested on generated document sets with known injected errors.
 
-## Stages
-| Version | Work | Proof |
-|---|---|---|
-| 0.2 | Never skip a line silently; check invoice totals | Tests for each case |
-| 0.3 | Layout-aware reading (pdfplumber) and OCR (Tesseract) | Same documents as text PDF and scan |
-| 0.4 | Benchmark: generated sets, FATURA header fields, CORD line items, run in GitHub Actions | Results table with failures |
-| 0.5 | Suggest matches when supplier wording differs (RapidFuzz); a person confirms | Precision and recall before and after |
-| 0.6 | Freight and tax lines, multiple invoices and deliveries per order | Scenario tests |
-| 0.7 | React and TypeScript review screen | Playwright test |
-| 1.0 | Docker, public demo on a free host (terms checked at the time), documentation | Demo link and screenshots |
+## Upgrades (31 Dec 2026)
 
-## Tools
-Python, FastAPI, SQLite, pdfplumber, Tesseract, RapidFuzz, React, Vite, pytest, Playwright, Docker,
-GitHub Actions. PyMuPDF is left out because its open-source licence is AGPL.
+| Upgrade | State |
+|---|---|
+| Supplier records | Done, 0.7 |
+| Click to see the source line | Done, 0.8 |
+| Correct what was misread | Done, 0.8 |
+| Learn from corrections | Done, 0.9 (item codes, non-item lines, letterheads; not new column layouts) |
+| Local AI reading | Built, 0.12; measured no benefit, off by default |
+| Accuracy on real documents | Done, 0.6 (410 real invoices) |
+| Tax, currency, units | Done, 0.9 (no currency conversion) |
+| Price history | Done, 0.9 |
+| Users, approvals, sealed log | Done, 0.10 |
+| Queue and PostgreSQL | Done, 0.7 |
+| Folder and mail intake | Done, 0.10 (mail tested with a stand-in, not a live mailbox) |
+| Supplier view and dispute drafts | Done, 0.7 and 0.10 |
+| Other languages | Partly, 0.11 (German and French on 3 real files; Hindi on none) |
+
+Still open for 1.0: Docker, a public demo on a free host, a written walkthrough of the code.

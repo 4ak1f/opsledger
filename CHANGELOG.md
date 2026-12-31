@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.0
+
+- Optional, off by default: a model on your own machine may point at item rows; the rules read the figures
+  and the total must agree. Measured on 12 hard documents it helped on none (docs/RESULTS.md).
+
 ## 0.11.0
 
 - Reads German, French and Hindi headings, numbers, totals and column names; OCR languages are selectable.

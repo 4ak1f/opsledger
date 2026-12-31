@@ -1,5 +1,27 @@
 # Measured results
 
+## Readiness check, 1 Jan 2027, version 0.15.0
+
+| Check | Result |
+|---|---|
+| Automated tests, SQLite and PostgreSQL | 90 passed |
+| Line coverage | 92% |
+| Lint and strict type check | clean |
+| Browser run: load, link, correct, decide, draft, search, theme, sign in and out | passed |
+| Accuracy scripts re-run (VRDU 300, FATURA2 200, invoice2data 11, 500 generated) | same figures as below |
+| 12 broken or hostile uploads | each refused with a reason, no crash |
+| Cross-origin write, foreign host name | both refused |
+| Secrets in git history | none found by pattern search |
+| Python dependencies (`pip-audit`) | 1 advisory, see below |
+| Web dependencies (`npm audit`) | none reported |
+
+**Open advisory:** CVE-2026-137940 in Pillow 13.0.0, a crash in its `ImageMath` module, with no fixed
+release at the time of checking. OpsLedger does not use `ImageMath`.
+
+**Verdict:** ready to show and to try on your own documents with a person checking the readings. Not ready as
+the only control before paying: see the accuracy figures and limitations. Not yet done: Docker image,
+public demo, a test on a live mailbox, any real Hindi document.
+
 ## Real TV advertising invoices, 31 Dec 2026, version 0.6.0
 
 Data: VRDU Ad-buy Forms ([google-research-datasets/vrdu](https://github.com/google-research-datasets/vrdu),

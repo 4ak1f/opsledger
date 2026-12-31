@@ -30,4 +30,6 @@ Rule: free and open-source tools only. A stage is done when its tests pass and i
 | Supplier view and dispute drafts | Done, 0.7 and 0.10 |
 | Other languages | Partly, 0.11 (German and French on 3 real files; Hindi on none) |
 
-Still open for 1.0: Docker, a public demo on a free host, a written walkthrough of the code.
+Added since: redesigned screens (0.13, 0.14), documentation and readiness check (0.15).
+
+Still open for 1.0: Docker and a public demo on a free host.

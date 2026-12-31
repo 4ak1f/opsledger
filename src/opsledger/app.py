@@ -415,7 +415,8 @@ def create_app(
                 row = [order["po"], order["supplier"], issue["code"], issue["message"],
                        str(issue["amount"]), made.get("decision", ""), made.get("note", "")]
                 # Stop spreadsheet programs from running cell text as a formula.
-                writer.writerow(["'" + c if c.startswith(("=", "+", "-", "@")) else c for c in row])
+                risky = ("=", "+", "-", "@", "\t", "\r")
+                writer.writerow(["'" + c if c.startswith(risky) else c for c in row])
         return out.getvalue()
 
     return app

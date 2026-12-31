@@ -1,34 +1,38 @@
 # OpsLedger
 
-**Status:** v0.14.0, in active development. On 300 real advertising invoices it had not been tuned on, it
+**Check what you are asked to pay against what you ordered and what arrived.**
+
+**Status:** v0.15.0, in active development. On 300 real advertising invoices it had not been tuned on, it
 found 73% of item lines, and 77% of the lines it read were right. Check its readings before you rely on
 them. All measurements, including what did not work, are in [docs/RESULTS.md](docs/RESULTS.md).
 
-OpsLedger checks what was billed against what was ordered and what arrived, and shows the source line
-behind every finding. It never pays anything, writes to accounting software or sends messages.
-
 ![Review screen](docs/review.png)
+
+## The problem
+
+A supplier bills for 100 bolts. The delivery note says 80 arrived. Unless someone lays the order, the delivery
+and the invoice side by side, the difference gets paid. OpsLedger does that side-by-side check and shows the
+source line behind every finding. It never pays anything, writes to accounting software or sends messages.
 
 ## Run it
 
 ```sh
+git clone https://github.com/4ak1f/opsledger.git && cd opsledger
 pip install -e .
 python -m opsledger      # open http://127.0.0.1:8000 and press "Load sample orders"
 ```
 
-Scans and photos need [Tesseract](https://github.com/tesseract-ocr/tesseract).
+Needs Python 3.11 or newer. Scans and photos need [Tesseract](https://github.com/tesseract-ocr/tesseract).
 
 ## What it does
 
-- **Reads** PDF, scan, photo or text: purchase orders, contracts, delivery notes and invoices, in English,
-  German, French and Hindi (Hindi is untested on real documents).
-- **Matches** short delivery, price changes, items never ordered, over-billing, duplicates, extra charges,
-  totals and tax that do not add up, currency and pack-size differences, price creep across orders.
-- **Shows the evidence:** click a finding to see the line boxed on the original page.
-- **Learns from corrections:** fix a line or confirm an item code and it is applied to that supplier's next
-  documents. Every rule is listed and can be forgotten.
-- **Keeps records:** suppliers, decisions, a sealed change log, optional sign-in with approval limits.
-- **Takes files in** by upload, watched folder or unread mail, and drafts a note to the supplier.
+- **Reads** PDF, scan, photo or text in English, German, French and Hindi (Hindi untested on real documents).
+- **Finds** 17 kinds of problem: short delivery, price changes, items never ordered, duplicates, extra
+  charges, sums and tax that do not add up, and more.
+- **Shows the evidence** boxed on the original page.
+- **Learns** from your corrections, per supplier, with every rule listed and removable.
+- **Records** decisions and a sealed change log, with optional sign-in and approval limits.
+- **Takes files in** by upload, watched folder or unread mail.
 
 ```mermaid
 flowchart LR
@@ -36,6 +40,27 @@ flowchart LR
   E --> C[Corrections and learned rules] --> M[Fixed matching rules in Decimal]
   M --> R[Person reviews] --> O[CSV export or draft note]
 ```
+
+## Results on real data
+
+| Test | Result |
+|---|---|
+| 300 real TV advertising invoices, held out: imported | 182 (0 before the rework) |
+| Order number right / gross total right | 260 of 288 / 260 of 294 |
+| Item line amounts found / read lines right | 73% / 77% |
+| 200 invoice images, held out: total right | 171 of 172 |
+| Supplier names from California purchase orders | 1,478 spellings joined into 705 groups |
+| Local AI model on 12 hard documents | no gain, so off by default |
+
+## Documentation
+
+| Document | For |
+|---|---|
+| [User guide](docs/GUIDE.md) | Installing, using, what each finding means, problems |
+| [Architecture](docs/ARCHITECTURE.md) | How it works, with diagrams, data model and security |
+| [Code walkthrough](docs/WALKTHROUGH.md) | Where things are and the reasons behind them |
+| [Results](docs/RESULTS.md) | Every measurement, data source and failure |
+| [Plan](docs/PLAN.md) and [changelog](CHANGELOG.md) | What was done when |
 
 ## Options
 
@@ -54,7 +79,7 @@ python -m opsledger --fetch-mail                          # queue attachments of
 | `OPSLEDGER_OCR_LANGUAGES` | Tesseract languages for scans, for example `eng+hin` |
 | `OPSLEDGER_MODEL_URL`, `OPSLEDGER_MODEL` | Optional model on this machine (off by default; no measured benefit yet) |
 
-## Design
+## Design choices
 
 - Money uses `Decimal`. No model decides a figure or a match.
 - A reading is accepted only when the arithmetic supports it; otherwise it is reported or refused.
@@ -75,4 +100,4 @@ python -m opsledger --fetch-mail                          # queue attachments of
 
 `pip install -e ".[dev]"`, then `ruff check .`, `mypy`, `pytest`. The screen's source is in `web/`
 (`npm ci && npm run build`; built files are committed, so running needs only Python).
-MIT licence; the vendored counter component has its own notice in `web/src/vendor/`.
+MIT licence. The sheet-stack component comes from React Bits and has its own notice in `web/src/vendor/`.

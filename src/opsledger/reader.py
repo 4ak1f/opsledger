@@ -11,6 +11,7 @@ import pytesseract
 from PIL import Image
 
 MAX_PAGES = 20
+IMAGE_FORMATS = ("PNG", "JPEG")
 OCR_DPI = 300
 # Tesseract language codes, for example "eng+hin". More languages read more, but slower.
 OCR_LANGUAGES = os.environ.get("OPSLEDGER_OCR_LANGUAGES", "eng")
@@ -120,7 +121,7 @@ def read_rows(name: str, data: bytes) -> list[Row]:
         if lower.endswith(".pdf"):
             return _pdf(data)
         if lower.endswith((".png", ".jpg", ".jpeg")):
-            picture: Image.Image = Image.open(io.BytesIO(data))
+            picture: Image.Image = Image.open(io.BytesIO(data), formats=IMAGE_FORMATS)
             # Treat a photographed page as A4 width, so distances mean the same as in a PDF.
             width = int(8.27 * OCR_DPI)
             image = picture.convert("L").resize((width, round(picture.height * width / picture.width)))

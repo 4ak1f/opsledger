@@ -6,7 +6,7 @@ from typing import Any
 import pdfplumber
 from PIL import Image
 
-from .reader import ExtractError, Row, read_rows
+from .reader import IMAGE_FORMATS, ExtractError, Row, read_rows
 
 DPI = 110
 
@@ -20,7 +20,7 @@ def picture(name: str, data: bytes, page: int) -> bytes | None:
                 return None
             image: Image.Image = pdf.pages[page - 1].to_image(resolution=DPI).original
     elif lower.endswith((".png", ".jpg", ".jpeg")) and page == 1:
-        image = Image.open(io.BytesIO(data))
+        image = Image.open(io.BytesIO(data), formats=IMAGE_FORMATS)
         image.thumbnail((1400, 2000))
     else:
         return None
@@ -36,7 +36,7 @@ def _page_sizes(name: str, data: bytes) -> dict[int, tuple[float, float]]:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
             return {n: (float(p.width), float(p.height)) for n, p in enumerate(pdf.pages, start=1)}
     if lower.endswith((".png", ".jpg", ".jpeg")):
-        image = Image.open(io.BytesIO(data))
+        image = Image.open(io.BytesIO(data), formats=IMAGE_FORMATS)
         width = 8.27 * 72  # photographs are read as if A4 wide
         return {1: (width, width * image.height / image.width)}
     return {}

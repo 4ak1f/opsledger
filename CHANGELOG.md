@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.0
+
+- Documentation: user guide, architecture with diagrams, code walkthrough, readiness check.
+- Image uploads are decoded only as PNG or JPEG; CSV export also neutralises leading tabs and returns.
+
 ## 0.14.0
 
 - Ledger-book theme: bottle-green side panel, banded green-bar rows, serif headings.

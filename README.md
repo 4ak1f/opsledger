@@ -1,6 +1,6 @@
 # OpsLedger
 
-**Status:** v0.1.0, first working version. Tested on synthetic documents only.
+**Status:** v0.2.0. Tested on synthetic documents only.
 
 Matches purchase orders, delivery notes and invoices, and shows the exact source line behind every exception.
 It never pays anything, writes to accounting software or sends messages.
@@ -30,6 +30,6 @@ flowchart LR
 ## Limitations
 
 - Expects one simple layout: heading, numbers, then `SKU description quantity [unit price]` per line.
-  A line in another format is silently skipped, so check totals against the source.
+  A line in another format is reported as `UNREAD_LINE` for a person to check. See [the plan](docs/PLAN.md).
 - Scanned documents are not supported yet (no OCR). No currencies, tax or units of measure.
 - No login. It listens on your own computer only; do not expose it to a network.

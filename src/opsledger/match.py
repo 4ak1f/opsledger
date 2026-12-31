@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from .extract import Document, Item
 
@@ -24,6 +24,26 @@ def _cite(document: Document, item: Item) -> str:
     return f"{document.number} page {where.page} line {where.line}: {where.text}"
 
 
+def _document_issues(document: Document) -> list[Issue]:
+    """Problems inside one document: text we could not read, and a total that does not add up."""
+    issues = []
+    for line in document.unread:
+        where = f"{document.number} page {line.page} line {line.line}"
+        message = f"Line not understood, check it by hand ({where})"
+        key = f"{document.number}-p{line.page}l{line.line}"
+        issues.append(Issue("UNREAD_LINE", key, message, (f"{where}: {line.text}",)))
+    if document.total is not None and all(i.unit_price is not None for i in document.items):
+        cent = Decimal("0.01")
+        added = sum(
+            ((i.quantity * (i.unit_price or 0)).quantize(cent, ROUND_HALF_UP) for i in document.items),
+            Decimal(0),
+        )
+        if added != document.total:
+            message = f"{document.number} states total {document.total}, its read lines add to {added}"
+            issues.append(Issue("TOTAL_MISMATCH", document.number, message, ()))
+    return issues
+
+
 def match(documents: list[Document], price_tolerance: Decimal = Decimal("0.01")) -> list[Issue]:
     """Compare all documents that share one PO number."""
     totals: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
@@ -33,7 +53,7 @@ def match(documents: list[Document], price_tolerance: Decimal = Decimal("0.01"))
             totals[document.kind][item.sku] += item.quantity
             lines[document.kind][item.sku].append((document, item))
 
-    issues: list[Issue] = []
+    issues = [issue for document in documents for issue in _document_issues(document)]
     present = {document.kind for document in documents}
     for kind, label in (("po", "purchase order"), ("delivery", "delivery note"), ("invoice", "invoice")):
         if kind not in present:

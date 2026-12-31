@@ -9,11 +9,16 @@ from pypdf import PdfReader
 
 KINDS = {"PURCHASE ORDER": "po", "DELIVERY NOTE": "delivery", "INVOICE": "invoice"}
 LINE_RE = re.compile(
-    r"^(?P<sku>[A-Z0-9][A-Z0-9-]{2,})\s+(?P<desc>.+?)\s+(?P<qty>\d+(?:\.\d+)?)"
+    r"^(?P<sku>[A-Z0-9][A-Z0-9-]{2,})\s+(?P<desc>.+?)\s+(?P<qty>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"(?:\s+(?P<price>\d[\d,]*\.\d{2}))?$"
 )
 NUMBER_RE = re.compile(r"^(?:Document|Invoice|PO|Delivery Note) (?:No|Number)\s*:\s*(\S+)$", re.I)
 PO_REF_RE = re.compile(r"^PO Reference\s*:\s*(\S+)$", re.I)
+
+
+TOTAL_RE = re.compile(r"^(?:Grand )?Total\s*:?\s*(\d[\d,]*\.\d{2})$", re.I)
+# Lines that are known to carry no item. Anything else that is not understood is reported.
+IGNORE_RE = re.compile(r"^(?:(?:Date|Supplier|Buyer)\s*:.*|SKU\s+Description\s+.*|[-=_ ]+)$", re.I)
 
 
 class ExtractError(ValueError):
@@ -42,6 +47,8 @@ class Document:
     number: str
     po_number: str
     items: tuple[Item, ...]
+    total: Decimal | None = None
+    unread: tuple[Evidence, ...] = ()
 
 
 def pages_of(name: str, data: bytes) -> list[str]:
@@ -56,9 +63,16 @@ def pages_of(name: str, data: bytes) -> list[str]:
         raise ExtractError(f"{name}: only text-based PDF and UTF-8 text are supported") from error
 
 
+def _ambiguous(match: re.Match[str]) -> bool:
+    """With no price, a number just before the quantity means the columns cannot be told apart."""
+    return match["price"] is None and bool(re.search(r"(?:^|\s)\d[\d,.]*$", match["desc"]))
+
+
 def extract(name: str, data: bytes) -> Document:
     kind = number = po_number = ""
     items: list[Item] = []
+    unread: list[Evidence] = []
+    total: Decimal | None = None
     for page_number, page in enumerate(pages_of(name, data), start=1):
         for line_number, raw in enumerate(page.splitlines(), start=1):
             text = " ".join(raw.split())
@@ -68,17 +82,23 @@ def extract(name: str, data: bytes) -> Document:
                 po_number = match[1]
             elif match := NUMBER_RE.match(text):
                 number = match[1]
-            elif match := LINE_RE.match(text):
+            elif match := TOTAL_RE.match(text):
+                total = Decimal(match[1].replace(",", ""))
+            elif not text or IGNORE_RE.match(text):
+                continue
+            elif (match := LINE_RE.match(text)) and not _ambiguous(match):
                 price = match["price"]
                 items.append(
                     Item(
                         match["sku"],
                         match["desc"],
-                        Decimal(match["qty"]),
+                        Decimal(match["qty"].replace(",", "")),
                         Decimal(price.replace(",", "")) if price else None,
                         Evidence(page_number, line_number, text),
                     )
                 )
+            else:
+                unread.append(Evidence(page_number, line_number, text))
     if not kind:
         raise ExtractError(f"{name}: no PURCHASE ORDER, DELIVERY NOTE or INVOICE heading")
     if kind == "po":
@@ -89,4 +109,4 @@ def extract(name: str, data: bytes) -> Document:
         raise ExtractError(f"{name}: no line items found")
     if kind != "delivery" and any(item.unit_price is None for item in items):
         raise ExtractError(f"{name}: a line has no unit price")
-    return Document(kind, number, po_number, tuple(items))
+    return Document(kind, number, po_number, tuple(items), total, tuple(unread))

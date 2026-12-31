@@ -1,6 +1,8 @@
 """Turn a file into rows of words. PDFs and scans keep horizontal positions; plain text does not."""
 
 import io
+import os
+import shutil
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,6 +12,22 @@ from PIL import Image
 
 MAX_PAGES = 20
 OCR_DPI = 300
+
+
+def find_tesseract() -> str | None:
+    """Look on PATH, then in the folders the Windows installer uses."""
+    if found := shutil.which("tesseract"):
+        return found
+    for variable in ("PROGRAMFILES", "LOCALAPPDATA"):
+        for folder in ("Tesseract-OCR", "Programs/Tesseract-OCR"):
+            path = os.path.join(os.environ.get(variable, ""), folder, "tesseract.exe")
+            if os.environ.get(variable) and os.path.isfile(path):
+                return path
+    return None
+
+
+if _tesseract := find_tesseract():
+    pytesseract.pytesseract.tesseract_cmd = _tesseract
 
 
 class ExtractError(ValueError):

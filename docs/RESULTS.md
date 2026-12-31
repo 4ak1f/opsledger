@@ -36,3 +36,19 @@ Result: all 500 reported exactly as planted, with no false alarms and no misses.
 **Read this carefully:** these are clean digital PDFs written by the same project that reads them, with
 matching item codes and fixed positions. It shows the matching logic is consistent. It says little about
 real supplier documents; the table above is the better guide.
+
+## Invoice images (OCR), 31 Dec 2026
+
+Data: test split of [FATURA2](https://huggingface.co/datasets/mathieu1256/FATURA2-invoices) (CC BY 4.0;
+Limam, Dhiaf and Kessentini, arXiv 2311.11856). Run: `python scripts/fatura.py test.parquet 3 200`.
+The 200 images in this sample were not inspected while changing the code.
+
+| 200 held-out images | Before fix | After fix |
+|---|---|---|
+| Total correct | 131 of 172 | 171 of 172 |
+| Total wrong (not just missing) | 1 | 1 |
+| Invoice number correct | 92 of 171 | 144 of 171 |
+| Invoice number wrong | 3 | 4 |
+
+Limits: FATURA images are generated from 50 templates, and the images used for fixing share those
+templates, so unfamiliar real layouts will do worse. Line items are not labelled and were not measured.

@@ -77,3 +77,18 @@ def test_scanned_image_is_read():
 def test_tax_registration_number_is_not_a_charge():
     body = b"INVOICE\nInvoice Number: 1\nPO Reference: P-1\nVAT TIN: 29670869006\nAB-1 Bolt 1 2.00\n"
     assert extract("a.txt", body).charges == ()
+
+
+@pytest.mark.parametrize(
+    ("line", "total"),
+    [
+        ("Paid by courier TOTAL : 1006.96 $", "1006.96"),
+        ("SUB TOTAL : 721.36", None),
+        ("SUB_TOTAL : 9.00", None),
+    ],
+)
+def test_total_in_the_middle_of_a_row(line, total):
+    body = f"INVOICE\nInvoice ID 6Y6M-1\nPO Reference: P-1\n{line}\nAB-1 Bolt 1 2.00\n".encode()
+    document = extract("a.txt", body)
+    assert document.number == "6Y6M-1"
+    assert document.total == (Decimal(total) if total else None)

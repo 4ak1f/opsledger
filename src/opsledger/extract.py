@@ -23,7 +23,9 @@ PO_RE = re.compile(
 )
 NUMBER_RES = (
     re.compile(
-        rf"\b(?:invoice|delivery note|packing slip|document)\s*(?:number|no\b\.?|#)[:#\s]*{REFERENCE}", re.I
+        rf"\b(?:invoice|delivery note|packing slip|document)"
+        rf"\s*(?:number|no\b\.?|id\b|#)[:#\s]*{REFERENCE}",
+        re.I,
     ),
     re.compile(r"\binvoice\s+([A-Z]{2,}[/_-][A-Z0-9_/-]*\d)", re.I),
     re.compile(r"^#\s*([A-Z0-9_/-]*\d[A-Z0-9_/-]*)$", re.I),
@@ -67,8 +69,12 @@ def stated_total(rows: list[Row]) -> Decimal | None:
     found: list[tuple[int, int, Decimal]] = []
     for position, row in enumerate(rows):
         for rank, words in TOTALS:
-            if re.match(rf"(?:{words})\b", row.text, re.I):
-                if values := amounts(row.text):
+            # A total normally starts its row. Side-by-side blocks can push it to the middle,
+            # where it is accepted only when written with a colon.
+            start = re.match(rf"(?:{words})\b", row.text, re.I)
+            inside = re.search(rf"(?<!sub )(?<!sub)(?<![\w-])(?:{words})\s*:", row.text, re.I)
+            if match := start or inside:
+                if values := amounts(row.text[match.start() :]):
                     found.append((rank, position, values[-1]))
                 break
     return min(found)[2] if found else None

@@ -10,6 +10,7 @@ from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -18,7 +19,7 @@ from .reader import ExtractError
 from .store import Store
 
 MAX_BYTES = 5 * 1024 * 1024
-PAGE = Path(__file__).parent / "static" / "index.html"
+STATIC = Path(__file__).parent / "static"
 DEMO = Path(__file__).parent / "demo"
 
 
@@ -50,6 +51,8 @@ def create_app(database: Path = Path("opsledger.db")) -> FastAPI:
     # Only answer to local names, which blocks DNS rebinding.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
+    app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
+
     def review(po: str) -> dict[str, Any]:
         files = store.documents(po)
         if not files:
@@ -58,7 +61,7 @@ def create_app(database: Path = Path("opsledger.db")) -> FastAPI:
         documents = apply_links([document for _, _, document in files], links)
         found = match(documents)
         latest = {entry["issue"]: entry for entry in store.history(po)}
-        issues = []
+        issues: list[dict[str, Any]] = []
         for issue in found:
             made = latest.get(issue.key)
             # A decision only counts while the finding still says what the reviewer saw.
@@ -76,12 +79,16 @@ def create_app(database: Path = Path("opsledger.db")) -> FastAPI:
             "links": links,
             "issues": issues,
             "open": sum(1 for issue in issues if issue["review"] is None),
-            "at_risk": at_risk(found),
+            # Money in findings that a person has not approved.
+            "at_risk": at_risk(
+                [i for i, shown in zip(found, issues, strict=True)
+                 if not shown["review"] or shown["review"]["decision"] != "approve"]
+            ),
         }
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
-        return PAGE.read_text(encoding="utf-8")
+        return (STATIC / "index.html").read_text(encoding="utf-8")
 
     @app.post("/api/files")
     async def upload(file: UploadFile) -> dict[str, str]:

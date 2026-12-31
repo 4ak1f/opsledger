@@ -1,6 +1,6 @@
 # OpsLedger
 
-**Status:** v0.3.0. Early: see [measured results](docs/RESULTS.md). Tested on synthetic documents only.
+**Status:** v0.5.0. Early: see [measured results](docs/RESULTS.md). Tested on synthetic documents only.
 
 Matches purchase orders, delivery notes and invoices, and shows the exact source line behind every exception.
 It never pays anything, writes to accounting software or sends messages.
@@ -11,8 +11,12 @@ python -m opsledger   # open http://127.0.0.1:8000 and upload the files in examp
 ```
 
 The example set produces three exceptions: a short delivery, a price mismatch and an item never ordered.
+Or press **Load sample orders** for three orders, including a supplier using different item wording.
 
 ![Review screen](docs/review.png)
+
+The interface source is in `web/` (React, TypeScript, Vite). `npm ci && npm run build` rebuilds it; the
+built files are committed, so running the app needs only Python.
 
 ```mermaid
 flowchart LR

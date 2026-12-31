@@ -1,70 +1,13 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpsLedger</title>
-<style>
-  body { font: 15px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
-  section { border: 1px solid #ccc; border-radius: 8px; padding: 0 1rem 1rem; margin: 1rem 0; }
-  li { margin: .75rem 0; }
-  code { display: block; font-size: 12px; color: #555; }
-  button { margin-right: .4rem; }
-  #status { color: #a00; white-space: pre-line; }
-</style>
-<h1>OpsLedger</h1>
-<p>Upload purchase orders, delivery notes and invoices (PDF, scan, photo or .txt).</p>
-<input type="file" id="files" multiple accept=".pdf,.txt,.png,.jpg,.jpeg">
-<a href="/api/export.csv">Export CSV</a>
-<p id="status"></p>
-<div id="orders"></div>
-<script>
-const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
-const status = document.getElementById("status");
-
-async function refresh() {
-  const orders = await (await fetch("/api/orders")).json();
-  document.getElementById("orders").replaceChildren(...orders.map(render));
-}
-
-function render(order) {
-  const box = el("section");
-  box.append(el("h2", `${order.po}: ${order.open} open`), el("p", order.documents.join(", ")));
-  if (!order.issues.length) box.append(el("p", "All documents match."));
-  const list = el("ul");
-  for (const issue of order.issues) {
-    const item = el("li", `${issue.code}: ${issue.message}`);
-    for (const line of issue.evidence) item.append(el("code", line));
-    if (issue.review) item.append(el("strong", `Decision: ${issue.review.decision} ${issue.review.note}`), el("br"));
-    for (const decision of ["approve", "reject", "query"]) {
-      const button = el("button", decision);
-      button.onclick = async () => {
-        await fetch(`/api/orders/${encodeURIComponent(order.po)}/decisions`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ issue: issue.key, decision, note: prompt("Note (optional)") ?? "" }),
-        });
-        refresh();
-      };
-      item.append(button);
-    }
-    list.append(item);
-  }
-  box.append(list);
-  return box;
-}
-
-document.getElementById("files").onchange = async (event) => {
-  const problems = [];
-  for (const file of event.target.files) {
-    const body = new FormData();
-    body.append("file", file);
-    const response = await fetch("/api/files", { method: "POST", body });
-    if (!response.ok) problems.push((await response.json()).detail);
-  }
-  status.textContent = problems.join("\n");
-  event.target.value = "";
-  refresh();
-};
-refresh();
-</script>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpsLedger</title>
+    <script type="module" crossorigin src="/assets/index-D7Vu3MHN.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-B05yWQ8F.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
 </html>

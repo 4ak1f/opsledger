@@ -1,0 +1,129 @@
+import { useState } from "react";
+import { call, type Issue, type Line, type Order, type Verdict } from "./api";
+
+type Run = (action: () => Promise<unknown>) => Promise<void>;
+
+const TITLES: Record<string, string> = {
+  SHORT_DELIVERY: "Billed more than arrived",
+  PRICE_MISMATCH: "Price differs from the order",
+  NOT_ORDERED: "Billed but not ordered",
+  OVER_ORDER: "Billed more than ordered",
+  EXTRA_CHARGE: "Extra charge",
+  DUPLICATE_INVOICE: "Invoice uploaded twice",
+  POSSIBLE_DUPLICATE: "Possible duplicate invoice",
+  TOTAL_MISMATCH: "Total does not add up",
+  LINE_TOTAL: "Line amount does not add up",
+  UNREAD_LINE: "Line could not be read",
+  MISSING_DOCUMENT: "Document missing",
+};
+const KINDS = { po: "Purchase order", delivery: "Delivery note", invoice: "Invoice" };
+const STAMPS: Record<Verdict, string> = { approve: "Approved", reject: "Rejected", query: "Queried" };
+
+const trim = (n: string) => String(Number(n));
+
+export function OrderView({ order, run }: { order: Order; run: Run }) {
+  const base = `/api/orders/${encodeURIComponent(order.po)}`;
+  return (
+    <article>
+      <h2 className="mono">{order.po}</h2>
+      <Comparison lines={order.lines} issues={order.issues} />
+      {Object.entries(order.links).map(([billed, ordered]) => (
+        <p className="linked" key={billed}>
+          <span className="mono">{billed}</span> is treated as <span className="mono">{ordered}</span>.{" "}
+          <button className="quiet" onClick={() => void run(() => call(`${base}/links/${encodeURIComponent(billed)}`, "DELETE"))}>
+            Undo
+          </button>
+        </p>
+      ))}
+
+      <h3>Findings</h3>
+      {!order.issues.length && <p className="clear">Everything on this order matches.</p>}
+      {order.issues.map((issue) => <Finding key={issue.key} issue={issue} base={base} run={run} />)}
+
+      <h3>Documents</h3>
+      <ul className="documents">
+        {order.documents.map((d) => (
+          <li key={d.id}>
+            <span>{KINDS[d.kind]} <span className="mono">{d.number}</span></span>
+            <a href={`/api/files/${d.id}`} download>{d.name}</a>
+            <button
+              className="quiet"
+              onClick={() => { if (confirm(`Remove ${d.name}?`)) void run(() => call(`/api/files/${d.id}`, "DELETE")); }}
+            >
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+    </article>
+  );
+}
+
+function Comparison({ lines, issues }: { lines: Line[]; issues: Issue[] }) {
+  const flagged = (sku: string, ...codes: string[]) => issues.some((i) => i.sku === sku && codes.includes(i.code));
+  return (
+    <div className="scroll">
+      <table>
+        <thead>
+          <tr><th>Item</th><th>Ordered</th><th>Received</th><th>Billed</th><th>Agreed price</th><th>Billed price</th></tr>
+        </thead>
+        <tbody>
+          {lines.map((l) => (
+            <tr key={l.sku}>
+              <td><span className="mono">{l.sku}</span><small>{l.description}</small></td>
+              <td>{trim(l.ordered)}</td>
+              <td className={flagged(l.sku, "SHORT_DELIVERY") ? "bad" : ""}>{trim(l.received)}</td>
+              <td className={flagged(l.sku, "SHORT_DELIVERY", "OVER_ORDER", "NOT_ORDERED") ? "bad" : ""}>{trim(l.billed)}</td>
+              <td>{l.agreed_price ?? "–"}</td>
+              <td className={flagged(l.sku, "PRICE_MISMATCH") ? "bad" : ""}>{l.billed_price ?? "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Finding({ issue, base, run }: { issue: Issue; base: string; run: Run }) {
+  const [note, setNote] = useState("");
+  const [changing, setChanging] = useState(false);
+  const review = issue.review;
+  const decide = (decision: Verdict) => {
+    setChanging(false);
+    void run(() => call(`${base}/decisions`, "POST", { issue: issue.key, decision, note }));
+  };
+  const link = issue.suggestion;
+  return (
+    <section className={review ? "finding done" : "finding"}>
+      <div className="head">
+        <h4>{TITLES[issue.code] ?? issue.code}</h4>
+        {Number(issue.amount) > 0 && <strong className="money">{issue.amount}</strong>}
+      </div>
+      <p>{issue.message}</p>
+      {issue.stale && <p className="stale">The numbers changed since this was reviewed. Please look again.</p>}
+      {issue.evidence.length > 0 && <pre>{issue.evidence.join("\n")}</pre>}
+      {link && (
+        <p className="suggestion">
+          Same goods as <span className="mono">{link.po_sku}</span> ({link.po_description})? {link.score}% similar wording.{" "}
+          <button onClick={() => void run(() => call(`${base}/links`, "POST", { billed_sku: link.billed_sku, po_sku: link.po_sku }))}>
+            Yes, link them
+          </button>
+        </p>
+      )}
+      {review && !changing ? (
+        <div className="reviewed">
+          <span className={`stamp ${review.decision}`}>{STAMPS[review.decision]}</span>
+          <span>{review.note}</span>
+          <button className="quiet" onClick={() => setChanging(true)}>Change</button>
+        </div>
+      ) : (
+        <div className="actions">
+          <input value={note} maxLength={500} placeholder="Note (optional)" aria-label="Note" onChange={(e) => setNote(e.target.value)} />
+          <button onClick={() => decide("approve")}>Approve</button>
+          <button onClick={() => decide("query")}>Query</button>
+          <button onClick={() => decide("reject")}>Reject</button>
+        </div>
+      )}
+    </section>
+  );
+}

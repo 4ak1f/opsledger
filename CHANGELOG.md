@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 (2026-12-31)
+
+- New React and TypeScript review screen with drag and drop, comparison table and dark mode.
+- Suggests linking items that suppliers word differently; a person confirms.
+- Money in question, possible duplicate invoices, decision history, file download and removal.
+- A review reopens if new documents change the numbers.
+- Local server refuses requests from other websites.
+
+## 0.4.0 (2026-12-31)
+
+- OCR benchmark on FATURA2 images; totals in the middle of a row and "Invoice ID" are read.
+- Tesseract is found automatically in its default Windows folder.
+
 ## 0.3.0 (2026-12-31)
 
 - Item tables in PDFs are read by column position; SKU is optional.

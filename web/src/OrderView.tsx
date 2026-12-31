@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide-react";
+import { ArrowRight, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { call, type Doc, type Issue, type Order, type Source, type Verdict } from "./api";
 import { Comparison } from "./Comparison";
@@ -28,7 +28,10 @@ const TITLES: Record<string, string> = {
 const KINDS = { po: "Purchase order", delivery: "Delivery note", invoice: "Invoice" };
 const STAMPS: Record<Verdict, string> = { approve: "Approved", reject: "Rejected", query: "Queried" };
 
-export function OrderView({ order, run }: { order: Order; run: Run }) {
+interface Next { po: string; show: () => void }
+
+export function OrderView({ order, run, next }: { order: Order; run: Run; next?: Next }) {
+  const reviewed = order.issues.length - order.open;
   const [open, setOpen] = useState<Source | null>(null);
   const base = `/api/orders/${encodeURIComponent(order.key)}`;
   return (
@@ -47,7 +50,20 @@ export function OrderView({ order, run }: { order: Order; run: Run }) {
         </p>
       ))}
 
-      <h3>Findings</h3>
+      <div className="section">
+        <h3>Findings</h3>
+        {order.issues.length > 0 && (
+          <label className="progress">
+            {reviewed} of {order.issues.length} reviewed
+            <progress value={reviewed} max={order.issues.length} />
+          </label>
+        )}
+        {!order.open && next && (
+          <button className="primary" onClick={next.show}>
+            Next: {next.po}<ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        )}
+      </div>
       {!order.issues.length && <p className="clear">Everything on this order matches.</p>}
       {order.issues.map((issue) => <Finding key={issue.key} issue={issue} documents={order.documents} base={base} run={run} show={setOpen} />)}
       {open && <SourceViewer key={`${open.file_id}:${open.page}:${open.line}`} source={open} run={run} close={() => setOpen(null)} />}

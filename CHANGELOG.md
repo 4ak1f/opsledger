@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0
+
+- Ledger-book theme: bottle-green side panel, banded green-bar rows, serif headings.
+- Light and dark switch, remembered. "/" searches; J and K move between orders.
+- Review progress per order, with a button to the next order that has open findings.
+- Supplier money bars and price-change sparklines. A drop target appears while dragging files.
+- Fixed: reviewing the last finding no longer jumps the screen to another order.
+
 ## 0.13.0
 
 - Redesigned screens. Ordered, received and billed quantities show as three bars per item, in the colours of the

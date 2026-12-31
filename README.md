@@ -1,6 +1,6 @@
 # OpsLedger
 
-**Status:** v0.13.0, in active development. On 300 real advertising invoices it had not been tuned on, it
+**Status:** v0.14.0, in active development. On 300 real advertising invoices it had not been tuned on, it
 found 73% of item lines, and 77% of the lines it read were right. Check its readings before you rely on
 them. All measurements, including what did not work, are in [docs/RESULTS.md](docs/RESULTS.md).
 

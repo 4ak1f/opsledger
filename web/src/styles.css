@@ -1,26 +1,26 @@
-/* Quiet graphite surfaces. Colour is kept for meaning: the three document copies, mismatches and the main action. */
+/* A ledger book: bottle-green cover for the side panel, pale green-bar paper for the figures. */
 :root {
   color-scheme: light dark;
-  --page: #f6f6f7; --card: #ffffff; --raised: #ececef; --text: #17181a; --soft: #55575d;
-  --line: rgb(23 24 26 / 11%); --accent: #23456e; --on-accent: #ffffff; --bad: #c22a1e; --good: #17703b; --warn: #8a5a00;
-  --po: #7d8694; --delivery: #d9a514; --invoice: #d2537f;
+  --page: light-dark(#eef3ec, #0d1713); --card: light-dark(#fbfdf9, #13211b); --raised: light-dark(#dfe9dd, #1d3027);
+  --band: light-dark(#e9f2e6, #172820); --text: light-dark(#14251d, #e6efe8); --soft: light-dark(#4d6156, #9db3a7);
+  --line: light-dark(rgb(20 37 29 / 14%), rgb(230 239 232 / 12%));
+  --accent: light-dark(#17603f, #82d6a8); --on-accent: light-dark(#ffffff, #0b1a13);
+  --bad: light-dark(#b52a1c, #ff8578); --good: light-dark(#17703b, #6fd69c); --warn: light-dark(#86590a, #e3b25c);
+  --po: light-dark(#6b7f91, #8ea2b4); --delivery: light-dark(#d29b0c, #ebc04a); --invoice: light-dark(#cc4f7b, #e67ca3);
+  --cover: light-dark(#123528, #0a2219); --cover-raised: #1f4a39; --cover-text: #eef5ef; --cover-soft: #a9c4b5;
+  --display: "Newsreader", Georgia, serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #141415; --card: #19191b; --raised: #252528; --text: #ededed; --soft: #a6a6ac;
-    --line: rgb(237 237 237 / 10%); --accent: #9dbbe6; --on-accent: #101114; --bad: #ff7d74; --good: #5fce92; --warn: #e3b25c;
-    --po: #8c95a3; --delivery: #e8bd45; --invoice: #e477a0;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: var(--page); color: var(--text); font: 14px/20px "IBM Plex Sans", system-ui, sans-serif; }
 .mono, pre, .money, .num, .value, dd { font-family: "IBM Plex Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 ul { list-style: none; }
 a { color: var(--accent); }
 small { display: block; color: var(--soft); font-size: 12px; line-height: 16px; }
-h1 { display: flex; gap: 12px; align-items: center; font-size: 18px; font-weight: 600; }
-h2 { font-size: 28px; line-height: 32px; font-weight: 600; }
-h3 { font-size: 16px; font-weight: 600; margin: 32px 0 12px; }
+h1 { display: flex; gap: 12px; align-items: center; font-family: var(--display); font-size: 22px; font-weight: 600; }
+h2 { font-family: var(--display); font-size: 32px; line-height: 32px; font-weight: 600; }
+h3 { font-family: var(--display); font-size: 20px; font-weight: 600; margin: 32px 0 12px; }
 h4 { font-size: 14px; font-weight: 600; }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -47,8 +47,7 @@ button.icon:hover { color: var(--bad); background: var(--raised); }
 /* Shell */
 .app { display: grid; grid-template-columns: 264px minmax(0, 1fr); min-height: 100vh; }
 .app.dragging { outline: 2px dashed var(--accent); outline-offset: -8px; }
-aside { display: flex; flex-direction: column; gap: 12px; padding: 20px 16px; background: var(--card); border-right: 1px solid var(--line);
-  position: sticky; top: 0; height: 100vh; }
+aside { display: flex; flex-direction: column; gap: 12px; padding: 20px 16px; position: sticky; top: 0; height: 100vh; }
 aside h1 { padding: 0 4px 8px; }
 .app > main { width: 100%; max-width: 1080px; padding: 24px 32px 64px; margin: 0 auto; }
 .views { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; background: var(--raised); border-radius: 10px; }
@@ -150,7 +149,7 @@ th .key { margin-right: 16px; }
 /* First run: the three sheets are the picture of what the tool does. */
 .app.bare > main { display: flex; flex-direction: column; justify-content: center; }
 .empty { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center; }
-.empty h2 { font-size: 40px; line-height: 44px; letter-spacing: -0.02em; max-width: 14ch; }
+.empty h2 { font-size: 48px; line-height: 52px; letter-spacing: -0.02em; max-width: 14ch; }
 .empty p { color: var(--soft); font-size: 16px; line-height: 24px; max-width: 44ch; margin: 16px 0 24px; }
 .empty .actions { margin-bottom: 12px; }
 .pile { display: grid; justify-items: center; gap: 48px; }
@@ -211,3 +210,37 @@ dialog.source h3 { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* The cover. It restates the colour tokens, so every control inside it follows. */
+aside { --card: var(--cover-raised); --raised: #2a5a47; --page: rgb(0 0 0 / 0.22); --text: var(--cover-text); --soft: var(--cover-soft);
+  --line: rgb(238 245 239 / 14%); --accent: #b9ecd0; --on-accent: #0b2418; --bad: #ff9c90; --good: #8fe3b4; --po: #9fb4c6;
+  background: var(--cover); color: var(--text); }
+.brand { display: flex; justify-content: space-between; align-items: center; }
+.brand h1 { padding-bottom: 0; }
+button.icon.theme:hover { color: var(--text); }
+.views { background: var(--page); }
+.button { background: transparent; }
+.keys { font-size: 12px; color: var(--soft); }
+kbd { font: 11px/16px "IBM Plex Mono", monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
+.drop { position: fixed; inset: 12px; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 12px; pointer-events: none;
+  border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--page) 90%, transparent); font-size: 18px; }
+
+/* Green-bar paper: every other row is banded. */
+.panel tbody tr:nth-child(even) { background: var(--band); }
+.summary { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 24px; }
+.totals .risk dd { font-family: var(--display); font-size: 56px; line-height: 60px; }
+
+.section { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 32px 0 12px; }
+.section h3 { margin: 0; margin-right: auto; }
+.progress { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--soft); }
+progress { appearance: none; width: 96px; height: 6px; border: 0; border-radius: 3px; overflow: hidden; background: var(--raised); }
+progress::-webkit-progress-bar { background: var(--raised); }
+progress::-webkit-progress-value { background: var(--accent); transition: width 220ms ease-out; }
+progress::-moz-progress-bar { background: var(--accent); }
+
+.amount i { display: inline-block; height: 6px; margin-right: 12px; border-radius: 3px; background: var(--bad); vertical-align: middle; }
+.trend { display: inline-flex; gap: 8px; align-items: center; font: 12px "IBM Plex Mono", monospace; color: var(--good); }
+.trend.up { color: var(--bad); }
+.trend polyline { fill: none; stroke: currentColor; stroke-width: 1.5; }
+
+@media (max-width: 860px) { .keys, .amount i { display: none; } }

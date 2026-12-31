@@ -31,6 +31,7 @@ export function SupplierTable() {
     rows?.find((r) => r.supplier.toLowerCase().replace(/[^a-z0-9]+/g, "-") === slug)?.supplier ?? slug;
   if (problem) return <p className="notice error" role="alert">{problem}</p>;
   if (!rows) return null;
+  const most = Math.max(...rows.map((r) => Number(r.at_risk)), 1);
   return (
     <div>
     <div className="scroll panel">
@@ -45,7 +46,10 @@ export function SupplierTable() {
               <td>{r.orders}</td>
               <td>{r.orders_with_findings}</td>
               <td>{r.open}</td>
-              <td className={Number(r.at_risk) > 0 ? "bad" : ""}>{Number(r.at_risk).toFixed(2)}</td>
+              <td className={Number(r.at_risk) > 0 ? "amount bad" : "amount"}>
+                <i style={{ width: `${(Number(r.at_risk) / most) * 96}px` }} />
+                {Number(r.at_risk).toFixed(2)}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -59,6 +63,7 @@ export function SupplierTable() {
             <li key={`${list[0].supplier}|${list[0].sku}`}>
               <span>{list[0].supplier}</span>
               <span className="mono">{list[0].sku}: {list.map((p) => p.price).join(" → ")}</span>
+              <Trend prices={list.map((p) => Number(p.price))} />
             </li>
           ))}
         </ul>
@@ -78,5 +83,18 @@ export function SupplierTable() {
       </>
     )}
     </div>
+  );
+}
+
+/** The price over successive orders, and how far the latest is from the first. */
+function Trend({ prices }: { prices: number[] }) {
+  const [low, high] = [Math.min(...prices), Math.max(...prices)];
+  const at = prices.map((p, i) => `${(i / (prices.length - 1)) * 76 + 2},${22 - ((p - low) / (high - low)) * 18}`);
+  const change = ((prices[prices.length - 1] - prices[0]) / prices[0]) * 100;
+  return (
+    <span className={change > 0 ? "trend up" : "trend"}>
+      <svg width="80" height="24" aria-hidden="true"><polyline points={at.join(" ")} /></svg>
+      {change > 0 ? "+" : ""}{change.toFixed(1)}%
+    </span>
   );
 }

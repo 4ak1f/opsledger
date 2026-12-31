@@ -4,6 +4,7 @@ import { call, type Order } from "./api";
 import { OrderView } from "./OrderView";
 import { SupplierTable } from "./SupplierTable";
 import { Mark, slips } from "./Brand";
+import { ThemeSwitch } from "./theme";
 import { Summary } from "./Summary";
 import Stack from "./vendor/Stack";
 
@@ -16,6 +17,7 @@ export function App() {
   const [view, setView] = useState<"orders" | "suppliers">("orders");
   const [find, setFind] = useState("");
   const [attention, setAttention] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => setOrders(await call<Order[]>("/api/orders")), []);
@@ -65,6 +67,30 @@ export function App() {
   );
   const empty = orders !== null && !orders.length;
   const add = () => picker.current?.click();
+  // Keep the order on screen when reviewing it changes where it sorts.
+  const onScreen = order?.key;
+  useEffect(() => {
+    if (onScreen && onScreen !== selected) setSelected(onScreen);
+  }, [onScreen, selected]);
+  const next = list.find((o) => o.open && o.key !== order?.key);
+  const show = (key: string) => { setSelected(key); setView("orders"); };
+
+  // "/" finds an order; J and K step through the list. Never while typing or in a dialog.
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => {
+      const at = e.target as HTMLElement;
+      if (e.ctrlKey || e.metaKey || e.altKey || at.closest("input, textarea, dialog")) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        search.current?.focus();
+      } else if ((e.key === "j" || e.key === "k") && shown.length) {
+        const index = shown.findIndex((o) => o.key === order?.key);
+        show(shown[Math.min(shown.length - 1, Math.max(0, index + (e.key === "j" ? 1 : -1)))].key);
+      }
+    };
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  });
 
   return (
     <div
@@ -74,7 +100,10 @@ export function App() {
       onDrop={(e) => { e.preventDefault(); setDragging(false); void upload([...e.dataTransfer.files]); }}
     >
       <aside>
-        <h1><Mark />OpsLedger</h1>
+        <div className="brand">
+          <h1><Mark />OpsLedger</h1>
+          <ThemeSwitch />
+        </div>
         {!empty && orders && (
           <>
             <div className="views" role="tablist">
@@ -86,7 +115,7 @@ export function App() {
             </div>
             <label className="find">
               <Search size={16} strokeWidth={1.5} aria-hidden="true" />
-              <input type="search" value={find} placeholder="Order or supplier" aria-label="Find an order or supplier"
+              <input ref={search} type="search" value={find} placeholder="Order or supplier" aria-label="Find an order or supplier"
                 onChange={(e) => { setFind(e.target.value); setView("orders"); }} />
             </label>
             <label className="check">
@@ -107,6 +136,7 @@ export function App() {
               ))}
               {!shown.length && <li className="none">No order matches</li>}
             </ul>
+            <p className="keys"><kbd>/</kbd> search <kbd>J</kbd> <kbd>K</kbd> move between orders</p>
           </>
         )}
         <div className="tools">
@@ -122,6 +152,8 @@ export function App() {
           onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ""; }}
         />
       </aside>
+
+      {dragging && <div className="drop" aria-hidden="true"><Mark /><p>Drop to add these documents</p></div>}
 
       <main>
         {busy && <p className="notice working" role="status">{busy}</p>}
@@ -149,7 +181,10 @@ export function App() {
             <>
               <Summary orders={list} selected={view === "orders" ? order?.key : undefined}
                 select={(key) => { setSelected(key); setView("orders"); }} />
-              {view === "suppliers" ? <SupplierTable /> : order && <OrderView key={`${order.key} ${order.supplier}`} order={order} run={run} />}
+              {view === "suppliers" ? <SupplierTable /> : order && (
+                <OrderView key={`${order.key} ${order.supplier}`} order={order} run={run}
+                  next={next && { po: next.po, show: () => show(next.key) }} />
+              )}
             </>
           )
         )}

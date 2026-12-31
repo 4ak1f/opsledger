@@ -19,7 +19,7 @@ PACK_RE = re.compile(
     r"\b(?:box|pack|case|carton|bag|set|pkt|packet)\s+of\s+(\d{1,4})\b|\b(\d{1,4})\s*/\s*(?:box|pack|case)\b",
     re.I,
 )
-TAXES = ("tax", "sales tax", "vat", "gst", "cgst", "sgst", "igst")
+TAXES = ("tax", "sales tax", "vat", "gst", "cgst", "sgst", "igst", "mwst", "ust", "tva", "जीएसटी")
 
 
 def currency(texts: list[str]) -> str:

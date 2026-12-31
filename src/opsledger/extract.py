@@ -16,12 +16,13 @@ __all__ = ["Document", "Evidence", "ExtractError", "Item", "extract"]
 
 LINE_RE = re.compile(
     r"^(?P<sku>[A-Z0-9][A-Z0-9-]{2,})\s+(?P<desc>.+?)\s+(?P<qty>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
-    r"(?:\s+(?P<price>\d[\d,]*\.\d{2}))?$"
+    r"(?:\s+(?P<price>\d[\d,]*\.\d{2}|\d[\d.]*,\d{2}))?$"
 )
 REFERENCE = r"([A-Z0-9_/-]*\d[A-Z0-9_/-]*)"
 PO_RE = re.compile(
-    rf"\b(?:po reference|po number|po no\.?|po #|customer po|purchase order(?: number| no\.?| #)?)"
-    rf"\s*[:#][:#\s]*{REFERENCE}",
+    rf"\b(?:bestellnummer|bestell-?nr\.?|bon de commande n°?|क्रय आदेश संख्या|po reference|po number|"
+    rf"po no\.?|po #|customer po|purchase order(?: number| no\.?| #)?)"
+    rf"(?:\s*[:#][:#\s]*|(?<=n°)\s*){REFERENCE}",
     re.I,
 )
 # Used when no purchase order is named: many trades call the order a contract or an order.
@@ -36,6 +37,11 @@ INVOICE_LABEL = re.compile(r"\binvoice\s*#", re.I)
 ORDER_LABEL = re.compile(r"(?<!alt )\b(?:contract\s*/\s*revision|order\s*#|contract\s*#)", re.I)
 NUMBER_RES = (
     re.compile(
+        rf"(?:rechnungs-?\s*(?:nummer|nr\.?)|lieferschein-?\s*(?:nummer|nr\.?)|facture\s*n[°o]\.?|"
+        rf"numéro de facture|बीजक संख्या|इनवॉइस संख्या|बिल संख्या|चालान संख्या)[:#\s]*{REFERENCE}",
+        re.I,
+    ),
+    re.compile(
         rf"\b(?:invoice|delivery note|packing slip|document)"
         rf"\s*(?:number|no\b\.?|id\b|#)[:#\s]*{REFERENCE}",
         re.I,
@@ -48,7 +54,8 @@ NUMBER_RES = (
 )
 # Lower rank wins when a document states several totals.
 TOTALS = (
-    (0, r"grand total|total ttc|gross total|gross amount"),
+    (0, r"grand total|total ttc|gross total|gross amount|gesamtbetrag|rechnungsbetrag|कुल योग|"
+        r"कुल राशि"),
     (1, r"totals?(?! ht\b| tax| vat| amount due| due| spots)"),
     (2, r"total amount due|total due|amount due"),
     (3, r"balance due"),
@@ -57,8 +64,11 @@ TOTALS = (
 SUPPLIER_RE = re.compile(
     r"\b(?:supplier|vendor|seller)(?:\s+name)?\s*:\s*(.+?)(?=\s+[A-Za-z][A-Za-z ]{0,15}:|$)", re.I
 )
-CHARGE_RE = re.compile(r"^(tax|sales tax|vat|gst|cgst|sgst|igst|shipping|freight|discount)\b", re.I)
-SUBTOTAL_RE = re.compile(r"^(sub ?-?total|total ht)\b", re.I)
+CHARGE_RE = re.compile(
+    r"^(tax|sales tax|vat|gst|cgst|sgst|igst|shipping|freight|discount|mwst|ust|tva|versand|livraison|"
+    r"जीएसटी)(?![^\W\d_])", re.I
+)
+SUBTOTAL_RE = re.compile(r"^(sub ?-?total|total ht|zwischensumme|nettobetrag|sous-total|उप ?योग)", re.I)
 # A charge ends in an amount with two decimals, which keeps tax registration numbers out.
 MONEY_END_RE = re.compile(r"[.,]\d{2}\s*(?:[€£₹]|EUR|USD|INR)?$")
 PERCENT_RE = re.compile(r"\d+(?:[.,]\d+)?\s*%")
@@ -76,6 +86,11 @@ AGREED_RE = re.compile(
 
 def kind_of(rows: list[Row]) -> str:
     texts = [r.text.lower() for r in rows]
+    if any(re.match(r"(lieferschein|bon de livraison|डिलीवरी चालान)", t) for t in texts):
+        return "delivery"
+    if any(re.match(r"(bestellung|bon de commande|क्रय आदेश)(?!.*(संख्या|n°))", t) and ":" not in t
+           for t in texts):
+        return "po"
     if any(re.match(r"(delivery note|packing slip)(?!.*\b(ref|reference)\b)", t) for t in texts):
         return "delivery"
     if any(re.fullmatch(r"(.* )?purchase order( .{0,20})?", t) and ":" not in t for t in texts):
@@ -87,7 +102,8 @@ def kind_of(rows: list[Row]) -> str:
     numbered = any(re.search(r"\binv(?:oice)?\s*(?:#|number|no\b|date)", t) for t in texts[:25])
     if not numbered and any(AGREED_RE.search(t) for t in texts if len(t) < 60):
         return "po"
-    return "invoice" if any(re.search(r"invoice|\bbill\b", t) for t in texts) else ""
+    billed = r"invoice|\bbill\b|\brechnung|\bfacture\b|बीजक|इनवॉइस|कर चालान"
+    return "invoice" if any(re.search(billed, t) for t in texts) else ""
 
 
 def document_number(rows: list[Row]) -> str:
@@ -268,7 +284,11 @@ def from_rows(name: str, rows: list[Row]) -> Document:
             if summary:
                 if len(values) >= 2:
                     unread.append(here)
-            elif values and (line := item(row, sku, description, values)):
+            elif values and (line := item(row, sku, description, values)) and (
+                line.unit_price is not None
+                or kind == "delivery"
+                or not any(c.name in ("price", "amount") for c in columns)
+            ):
                 items.append(line)
             elif items and not values and not re.search(r"\d", row.text):
                 joined = f"{items[-1].description} {row.text}"

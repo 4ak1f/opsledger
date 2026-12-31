@@ -14,7 +14,15 @@ NAMES = {
     "part": "sku", "part no": "sku", "qty": "quantity", "quantity": "quantity", "hours": "quantity",
     "units": "quantity", "rate": "price", "price": "price", "unit price": "price", "unit cost": "price",
     "amount": "amount", "total": "amount", "line total": "amount", "disc.%": "discount",
-    "discount": "discount", "tax": "other", "taxes": "other", "tax(%)": "other", "vat": "other",
+    "discount": "discount", "tax": "other",
+    "pos": "other", "pos.": "other",  # a row number, not a quantity
+    # German, French, Hindi
+    "beschreibung": "description", "bezeichnung": "description", "menge": "quantity",
+    "einzelpreis": "price", "vk-preis": "price", "betrag": "amount", "zeilenbetrag": "amount",
+    "rabatt %": "discount", "désignation": "description", "quantité": "quantity", "nombre": "quantity",
+    "qté": "quantity", "prix unitaire": "price", "p.u. ht": "price", "montant": "amount",
+    "montant ht": "amount", "विवरण": "description", "मात्रा": "quantity", "दर": "price",
+    "राशि": "amount", "taxes": "other", "tax(%)": "other", "vat": "other",
 }
 NUMERIC = ("quantity", "price", "amount", "discount", "other")
 MONEY_COLUMNS = ("price", "amount")
@@ -64,16 +72,21 @@ def _distance(word: Word, column: Column) -> float:
 def split(row: Row, columns: tuple[Column, ...]) -> tuple[str, str, dict[str, Decimal]]:
     """Return (sku, description, numbers by column) for one row under a header."""
     numeric = [c for c in columns if c.name in NUMERIC]
-    zone = min(c.x0 for c in numeric) - 40
     text_start = next(c.x0 for c in columns if c.name == "description")
+    # Number columns can stand on both sides of the description; words between them are text.
+    before = [c for c in numeric if c.x1 <= text_start]
+    after = [c for c in numeric if c not in before]
+    zone = min((c.x0 for c in after), default=float("inf")) - 40
+    left_edge = max((c.x1 for c in before), default=float("-inf")) + 5
     sku_column = next((c for c in columns if c.name == "sku"), None)
     sku: list[str] = []
     words: list[str] = []
     values: dict[str, Decimal] = {}
     for word in row.words:
-        value = word_value(word.text) if word.x0 >= zone else None
+        side = after if word.x0 >= zone else before if word.x1 <= left_edge else []
+        value = word_value(word.text) if side else None
         if value is not None:
-            column = min(numeric, key=lambda c: _distance(word, c))
+            column = min(side, key=lambda c: _distance(word, c))
             # A money figure replaces a bare count that drifted under the same column.
             if column.name not in values or (column.name in MONEY_COLUMNS and _is_money(word.text)):
                 values[column.name] = value
@@ -90,6 +103,8 @@ def item(row: Row, sku: str, description: str, values: dict[str, Decimal]) -> It
     if quantity is None and amount is not None and price in (None, amount):
         quantity, price = Decimal(1), amount
     discount = values.get("discount")
+    if discount is not None and not 0 <= discount <= 100:
+        return None  # not a percentage, so the columns were not told apart
     if quantity is None or not description:
         return None
     if price is None and amount is not None:

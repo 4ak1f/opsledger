@@ -27,6 +27,23 @@ not label. Roughly one read line in four is wrong, so these readings need a pers
 
 To repeat: clone the dataset and run `python scripts/adbuy.py vrdu/ad-buy-form test`.
 
+## German and French invoices, 31 Dec 2026, version 0.11.0
+
+The real non-English PDFs available are few: from invoice2data's test files, one German and two French.
+The rules were changed while looking at them, so this is not an independent test.
+
+| Real file | Before | After |
+|---|---|---|
+| German hosting invoice | refused | number, total and all 7 lines right; lines add up to the total |
+| French announcement invoice | refused | number, total and all 3 lines right |
+| French phone bill | refused | number and total right, lines not read |
+
+Across all 11 invoice2data files: number right 4 to 7, imported with lines 3 to 5.
+
+**Hindi has not been tested on any real document**, only on a small invoice written for the test suite.
+Dutch is not supported. Scans in other languages need that Tesseract language installed and
+`OPSLEDGER_OCR_LANGUAGES`, for example `eng+hin`.
+
 ## Price changes on real purchase orders, 31 Dec 2026
 
 Same California file. A "repeat" is one supplier code and item name appearing on two or more orders.

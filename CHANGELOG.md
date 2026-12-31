@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0
+
+- Reads German, French and Hindi headings, numbers, totals and column names; OCR languages are selectable.
+- A row-number column is no longer read as the quantity, and footer text with numbers is no longer an item.
+
 ## 0.10.0
 
 - Optional sign-in with clerk and manager roles; clerks approve only up to a limit.

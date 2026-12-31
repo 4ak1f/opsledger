@@ -12,6 +12,8 @@ from PIL import Image
 
 MAX_PAGES = 20
 OCR_DPI = 300
+# Tesseract language codes, for example "eng+hin". More languages read more, but slower.
+OCR_LANGUAGES = os.environ.get("OPSLEDGER_OCR_LANGUAGES", "eng")
 
 
 def find_tesseract() -> str | None:
@@ -69,7 +71,7 @@ def _rows(page: int, boxes: list[tuple[float, float, Word]]) -> list[Row]:
 def _ocr(page: int, image: Any) -> list[Row]:
     try:
         data = pytesseract.image_to_data(
-            image, config="--psm 4", output_type=pytesseract.Output.DICT, timeout=90
+            image, lang=OCR_LANGUAGES, config="--psm 4", output_type=pytesseract.Output.DICT, timeout=90
         )
     except pytesseract.TesseractNotFoundError as error:
         raise ExtractError("This is a scan. Install Tesseract to read it.") from error

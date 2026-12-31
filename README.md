@@ -1,6 +1,6 @@
 # OpsLedger
 
-**Status:** v0.10.0. Early: on 300 real advertising invoices it had not been tuned on, it found 73% of item lines and got 77% of what it read right. See [measured results](docs/RESULTS.md) before relying on it.
+**Status:** v0.11.0. Early: on 300 real advertising invoices it had not been tuned on, it found 73% of item lines and got 77% of what it read right. See [measured results](docs/RESULTS.md) before relying on it.
 
 Matches purchase orders, delivery notes and invoices, and shows the exact source line behind every exception.
 It never pays anything, writes to accounting software or sends messages.

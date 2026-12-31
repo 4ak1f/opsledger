@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "opsledger"
-version = "0.10.0"
+version = "0.11.0"
 description = "Match purchase orders, delivery notes and invoices with line-level evidence"
 readme = "README.md"
 license = "MIT"

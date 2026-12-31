@@ -26,11 +26,14 @@ export function SupplierTable() {
   for (const p of prices) tracked.set(`${p.supplier}|${p.sku}`, [...(tracked.get(`${p.supplier}|${p.sku}`) ?? []), p]);
   const changed = [...tracked.values()].filter((list) => new Set(list.map((p) => Number(p.price))).size > 1);
   useEffect(() => void call<Supplier[]>("/api/suppliers").then(setRows, (e: Error) => setProblem(e.message)), []);
+  // Rules are stored under a simplified name; show the one printed on the documents.
+  const printed = (slug: string) =>
+    rows?.find((r) => r.supplier.toLowerCase().replace(/[^a-z0-9]+/g, "-") === slug)?.supplier ?? slug;
   if (problem) return <p className="notice error" role="alert">{problem}</p>;
   if (!rows) return null;
   return (
     <div>
-    <div className="scroll">
+    <div className="scroll panel">
       <table aria-label="Suppliers">
         <thead>
           <tr><th>Supplier</th><th>Orders</th><th>With findings</th><th>Open findings</th><th>Money in question</th></tr>
@@ -67,7 +70,7 @@ export function SupplierTable() {
         <ul className="documents">
           {rules.map((r) => (
             <li key={`${r.supplier}|${r.kind}|${r.key}`}>
-              <span>{r.supplier}</span><span>{describe(r)}</span>
+              <span>{printed(r.supplier)}</span><span>{describe(r)}</span>
               <button className="quiet" onClick={() => void forget(r)}>Forget</button>
             </li>
           ))}

@@ -1,5 +1,7 @@
+import { Trash2 } from "lucide-react";
 import { useState } from "react";
-import { call, type Issue, type Line, type Order, type Source, type Verdict } from "./api";
+import { call, type Doc, type Issue, type Order, type Source, type Verdict } from "./api";
+import { Comparison } from "./Comparison";
 import { SourceViewer } from "./SourceViewer";
 
 type Run = (action: () => Promise<unknown>) => Promise<void>;
@@ -26,15 +28,15 @@ const TITLES: Record<string, string> = {
 const KINDS = { po: "Purchase order", delivery: "Delivery note", invoice: "Invoice" };
 const STAMPS: Record<Verdict, string> = { approve: "Approved", reject: "Rejected", query: "Queried" };
 
-const trim = (n: string) => String(Number(n));
-
 export function OrderView({ order, run }: { order: Order; run: Run }) {
   const [open, setOpen] = useState<Source | null>(null);
   const base = `/api/orders/${encodeURIComponent(order.key)}`;
   return (
     <article>
-      <h2 className="mono">{order.po}</h2>
-      <SupplierName order={order} run={run} />
+      <div className="title">
+        <h2 className="mono">{order.po}</h2>
+        <SupplierName order={order} run={run} />
+      </div>
       <Comparison lines={order.lines} issues={order.issues} />
       {Object.entries(order.links).map(([billed, ordered]) => (
         <p className="linked" key={billed}>
@@ -47,7 +49,7 @@ export function OrderView({ order, run }: { order: Order; run: Run }) {
 
       <h3>Findings</h3>
       {!order.issues.length && <p className="clear">Everything on this order matches.</p>}
-      {order.issues.map((issue) => <Finding key={issue.key} issue={issue} base={base} run={run} show={setOpen} />)}
+      {order.issues.map((issue) => <Finding key={issue.key} issue={issue} documents={order.documents} base={base} run={run} show={setOpen} />)}
       {open && <SourceViewer key={`${open.file_id}:${open.page}:${open.line}`} source={open} run={run} close={() => setOpen(null)} />}
 
       <Dispute base={base} issues={order.issues} />
@@ -56,13 +58,15 @@ export function OrderView({ order, run }: { order: Order; run: Run }) {
       <ul className="documents">
         {order.documents.map((d) => (
           <li key={d.id}>
-            <span>{KINDS[d.kind]} <span className="mono">{d.number}</span></span>
+            <span className={`key ${d.kind}`}>{KINDS[d.kind]} <span className="mono">{d.number}</span></span>
             <a href={`/api/files/${d.id}`} download>{d.name}</a>
             <button
-              className="quiet"
+              className="icon"
+              aria-label={`Remove ${d.name}`}
+              title="Remove"
               onClick={() => { if (confirm(`Remove ${d.name}?`)) void run(() => call(`/api/files/${d.id}`, "DELETE")); }}
             >
-              Remove
+              <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </li>
         ))}
@@ -110,32 +114,10 @@ function Dispute({ base, issues }: { base: string; issues: Issue[] }) {
   );
 }
 
-function Comparison({ lines, issues }: { lines: Line[]; issues: Issue[] }) {
-  const flagged = (sku: string, ...codes: string[]) => issues.some((i) => i.sku === sku && codes.includes(i.code));
-  return (
-    <div className="scroll">
-      <table>
-        <thead>
-          <tr><th>Item</th><th>Ordered</th><th>Received</th><th>Billed</th><th>Agreed price</th><th>Billed price</th></tr>
-        </thead>
-        <tbody>
-          {lines.map((l) => (
-            <tr key={l.sku}>
-              <td><span className="mono">{l.sku}</span><small>{l.description}</small></td>
-              <td>{trim(l.ordered)}</td>
-              <td className={flagged(l.sku, "SHORT_DELIVERY") ? "bad" : ""}>{trim(l.received)}</td>
-              <td className={flagged(l.sku, "SHORT_DELIVERY", "OVER_ORDER", "NOT_ORDERED") ? "bad" : ""}>{trim(l.billed)}</td>
-              <td>{l.agreed_price ?? "–"}</td>
-              <td className={flagged(l.sku, "PRICE_MISMATCH") ? "bad" : ""}>{l.billed_price ?? "–"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function Finding({ issue, base, run, show }: { issue: Issue; base: string; run: Run; show: (s: Source) => void }) {
+function Finding({ issue, documents, base, run, show }: {
+  issue: Issue; documents: Doc[]; base: string; run: Run; show: (s: Source) => void;
+}) {
+  const kindOf = (file: number) => documents.find((d) => d.id === file)?.kind ?? "";
   const [note, setNote] = useState("");
   const [changing, setChanging] = useState(false);
   const review = issue.review;
@@ -158,7 +140,7 @@ function Finding({ issue, base, run, show }: { issue: Issue; base: string; run: 
             const source = issue.sources[i];
             return (
               <li key={text}>
-                {source ? <button title="Show on the original" onClick={() => show(source)}>{text}</button> : text}
+                {source ? <button className={`key ${kindOf(source.file_id)}`} title="Show on the original" onClick={() => show(source)}>{text}</button> : text}
               </li>
             );
           })}

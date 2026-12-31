@@ -1,8 +1,11 @@
+import { Download, FilePlus2, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, type Order } from "./api";
 import { OrderView } from "./OrderView";
 import { SupplierTable } from "./SupplierTable";
-import CountUp from "./vendor/CountUp";
+import { Mark, slips } from "./Brand";
+import { Summary } from "./Summary";
+import Stack from "./vendor/Stack";
 
 export function App() {
   const [orders, setOrders] = useState<Order[] | null>(null);
@@ -11,6 +14,8 @@ export function App() {
   const [busy, setBusy] = useState("");
   const [dragging, setDragging] = useState(false);
   const [view, setView] = useState<"orders" | "suppliers">("orders");
+  const [find, setFind] = useState("");
+  const [attention, setAttention] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => setOrders(await call<Order[]>("/api/orders")), []);
@@ -55,53 +60,23 @@ export function App() {
 
   const list = [...(orders ?? [])].sort((a, b) => b.open - a.open || Number(b.at_risk) - Number(a.at_risk));
   const order = list.find((o) => o.key === selected) ?? list[0];
-  const risk = list.reduce((sum, o) => sum + Number(o.at_risk), 0);
+  const shown = list.filter(
+    (o) => (!attention || o.open) && `${o.po} ${o.supplier}`.toLowerCase().includes(find.trim().toLowerCase()),
+  );
+  const empty = orders !== null && !orders.length;
+  const add = () => picker.current?.click();
 
   return (
     <div
-      className={dragging ? "app dragging" : "app"}
+      className={["app", dragging && "dragging", empty && "bare"].filter(Boolean).join(" ")}
       onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
       onDrop={(e) => { e.preventDefault(); setDragging(false); void upload([...e.dataTransfer.files]); }}
     >
-      <header>
-        <div>
-          <h1>OpsLedger</h1>
-          <p>Check what was billed against what was ordered and what arrived.</p>
-        </div>
-        <nav>
-          <a className="button" href="/api/export.csv" download="opsledger.csv">Export CSV</a>
-          <button className="primary" onClick={() => picker.current?.click()}>Add documents</button>
-          <input
-            ref={picker} type="file" multiple hidden accept=".pdf,.txt,.png,.jpg,.jpeg"
-            onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ""; }}
-          />
-        </nav>
-      </header>
-
-      {busy && <p className="notice" role="status">{busy}</p>}
-      {problems.length > 0 && (
-        <div className="notice error" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div>
-      )}
-
-      {orders && !orders.length ? (
-        <section className="empty">
-          <h2>No documents yet</h2>
-          <p>Drop purchase orders, delivery notes and invoices anywhere on this page: PDF, scan, photo or text.</p>
-          <button className="primary" onClick={() => picker.current?.click()}>Add documents</button>
-          <button onClick={() => void run(() => call("/api/demo", "POST"))}>Load sample orders</button>
-        </section>
-      ) : (
-        orders && (
+      <aside>
+        <h1><Mark />OpsLedger</h1>
+        {!empty && orders && (
           <>
-            <dl className="totals">
-              <div className="risk">
-                <dt>Money in question</dt>
-                <dd><CountUp to={risk} decimals={2} duration={0.9} separator="," /></dd>
-              </div>
-              <div><dt>Open findings</dt><dd>{list.reduce((s, o) => s + o.open, 0)}</dd></div>
-              <div><dt>Orders clear</dt><dd>{list.filter((o) => !o.open).length} of {list.length}</dd></div>
-            </dl>
             <div className="views" role="tablist">
               {(["orders", "suppliers"] as const).map((v) => (
                 <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>
@@ -109,22 +84,76 @@ export function App() {
                 </button>
               ))}
             </div>
-            {view === "suppliers" ? <SupplierTable /> : <main>
-              <ul className="orders" aria-label="Purchase orders">
-                {list.map((o) => (
-                  <li key={o.key}>
-                    <button aria-current={o.key === order?.key} onClick={() => setSelected(o.key)}>
-                      <span><span className="mono">{o.po}</span>{o.supplier && <small>{o.supplier}</small>}</span>
-                      <span className={o.open ? "count open" : "count"}>{o.open ? `${o.open} open` : "clear"}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {order && <OrderView key={`${order.key} ${order.supplier}`} order={order} run={run} />}
-            </main>}
+            <label className="find">
+              <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+              <input type="search" value={find} placeholder="Order or supplier" aria-label="Find an order or supplier"
+                onChange={(e) => { setFind(e.target.value); setView("orders"); }} />
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={attention} onChange={(e) => setAttention(e.target.checked)} />
+              Only orders with open findings
+            </label>
+            <ul className="orders" aria-label="Purchase orders">
+              {shown.map((o) => (
+                <li key={o.key}>
+                  <button
+                    aria-current={view === "orders" && o.key === order?.key}
+                    onClick={() => { setSelected(o.key); setView("orders"); }}
+                  >
+                    <span><span className="mono">{o.po}</span>{o.supplier && <small>{o.supplier}</small>}</span>
+                    <span className={o.open ? "count open" : "count"}>{o.open ? `${o.open} open` : "clear"}</span>
+                  </button>
+                </li>
+              ))}
+              {!shown.length && <li className="none">No order matches</li>}
+            </ul>
           </>
-        )
-      )}
+        )}
+        <div className="tools">
+          <button className="primary" onClick={add}><FilePlus2 size={16} strokeWidth={1.5} aria-hidden="true" />Add documents</button>
+          {!empty && (
+            <a className="button" href="/api/export.csv" download="opsledger.csv">
+              <Download size={16} strokeWidth={1.5} aria-hidden="true" />Export CSV
+            </a>
+          )}
+        </div>
+        <input
+          ref={picker} type="file" multiple hidden accept=".pdf,.txt,.png,.jpg,.jpeg"
+          onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ""; }}
+        />
+      </aside>
+
+      <main>
+        {busy && <p className="notice working" role="status">{busy}</p>}
+        {problems.length > 0 && (
+          <div className="notice error" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div>
+        )}
+        {empty ? (
+          <section className="empty">
+            <div>
+              <h2>Pay only for what you ordered and received</h2>
+              <p>Drop purchase orders, delivery notes and invoices anywhere on this page. OpsLedger lines them up item by item and shows where they disagree.</p>
+              <div className="actions">
+                <button className="primary" onClick={() => void run(() => call("/api/demo", "POST"))}>Load sample orders</button>
+                <button onClick={add}>Add your own</button>
+              </div>
+              <small>PDF, scan, photo or text. Files stay on this computer.</small>
+            </div>
+            <div className="pile">
+              <Stack cards={slips} layout="fan" sendToBackOnClick visible={3} spread={0.8} depth={0.3} radius={8} tilt={8} shadow={false} />
+              <small>Click the top sheet to leaf through</small>
+            </div>
+          </section>
+        ) : (
+          orders && (
+            <>
+              <Summary orders={list} selected={view === "orders" ? order?.key : undefined}
+                select={(key) => { setSelected(key); setView("orders"); }} />
+              {view === "suppliers" ? <SupplierTable /> : order && <OrderView key={`${order.key} ${order.supplier}`} order={order} run={run} />}
+            </>
+          )
+        )}
+      </main>
     </div>
   );
 }

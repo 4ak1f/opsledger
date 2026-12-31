@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0
+
+- Redesigned screens. Ordered, received and billed quantities show as three bars per item, in the colours of the
+  carbonless copies; anything billed without backing is hatched.
+- The money in question is split by order; orders can be searched and filtered to those with open findings.
+- A first-run screen, a side panel, icons, and layouts for phones and dark mode.
+- Design checklists from unslop and ui-ux-pro-max; the sheet stack is a React Bits component.
+
 ## 0.12.0
 
 - Optional, off by default: a model on your own machine may point at item rows; the rules read the figures

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { call } from "./api";
+import { Mark } from "./Brand";
 
 interface Me { sign_in_needed: boolean; name: string; role: string }
 
@@ -22,7 +23,7 @@ export function Gate({ children }: { children: ReactNode }) {
           call("/api/login", "POST", form).then(load, (error: Error) => setProblem(error.message));
         }}
       >
-        <h1>OpsLedger</h1>
+        <h1><Mark />OpsLedger</h1>
         <label>Name<input autoComplete="username" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
         <label>Password<input type="password" autoComplete="current-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
         <button className="primary">Sign in</button>

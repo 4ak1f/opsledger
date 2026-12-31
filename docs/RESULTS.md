@@ -27,6 +27,21 @@ not label. Roughly one read line in four is wrong, so these readings need a pers
 
 To repeat: clone the dataset and run `python scripts/adbuy.py vrdu/ad-buy-form test`.
 
+## Price changes on real purchase orders, 31 Dec 2026
+
+Same California file. A "repeat" is one supplier code and item name appearing on two or more orders.
+
+| Repeats | 25,789 |
+|---|---|
+| Latest unit price more than 5% above the first | 9,785 (38%) |
+| Latest unit price more than 5% below the first | 8,043 (31%) |
+
+Falls are nearly as common as rises, which mostly shows that item names such as "Toner" cover different
+products. So OpsLedger follows prices by item code or full description, and its price flag is only a
+prompt to look. It has not been measured how often such a flag is justified.
+
+To repeat: `python scripts/price_history.py path/to/the.csv`.
+
 ## Supplier names on real purchase orders, 31 Dec 2026, version 0.7.0
 
 Data: California's [Purchase Order Data 2012-2015](https://data.ca.gov/dataset/purchase-order-data)

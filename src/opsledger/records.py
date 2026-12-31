@@ -39,3 +39,6 @@ class Document:
     charges: tuple[Charge, ...] = ()
     supplier: str = ""
     file_id: int = 0
+    currency: str = ""
+    gstins: tuple[str, ...] = ()
+    letterhead: str = ""

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0
+
+- Learns per supplier from your corrections: confirmed item codes, kinds of line that are not items, and
+  the letterhead of a supplier you named. Every rule is listed and can be forgotten.
+- New checks: tax against its stated rate, equal CGST and SGST, GSTIN check digit, currency against the
+  order, quantities that differ by a pack size.
+- Tracks unit prices per supplier across orders and flags rises above 5%.
+
 ## 0.8.0
 
 - Click a finding's evidence to see it boxed on the original page (PDF and images) or marked in the text.

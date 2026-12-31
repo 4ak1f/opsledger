@@ -16,6 +16,11 @@ const TITLES: Record<string, string> = {
   LINE_TOTAL: "Line amount does not add up",
   UNREAD_LINE: "Line could not be read",
   MISSING_DOCUMENT: "Document missing",
+  PRICE_CREEP: "Price has crept up",
+  TAX_MISMATCH: "Tax does not follow from its rate",
+  BAD_TAX_NUMBER: "Tax number looks wrong",
+  CURRENCY_MISMATCH: "Different currency from the order",
+  UNIT_CHECK: "Check the units",
   REPEATED_INVOICE: "Same invoice on another order",
 };
 const KINDS = { po: "Purchase order", delivery: "Delivery note", invoice: "Invoice" };

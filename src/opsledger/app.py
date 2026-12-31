@@ -19,9 +19,10 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import pages
-from .corrections import number
-from .match import Issue, apply_links, at_risk, compare, cross_order_duplicates, match
+from .corrections import number, pattern
+from .match import Issue, apply_links, at_risk, compare, cross_order_duplicates, match, price_history
 from .reader import ExtractError
+from .records import Document
 from .store import Order, Store, supplier_key
 
 MAX_BYTES = 5 * 1024 * 1024
@@ -93,20 +94,27 @@ def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -
 
     app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
 
-    def repeated() -> dict[str, list[Issue]]:
-        invoices = [
+    def invoices() -> list[tuple[str, int, str, Document]]:
+        return [
             (order.key, file_id, supplier_key(document.supplier), document)
             for order in store.orders()
             for file_id, _, document in store.documents(order)
             if document.kind == "invoice"
         ]
-        return cross_order_duplicates(invoices)
+
+    def across_orders() -> dict[str, list[Issue]]:
+        """Findings that only show up when orders are compared with each other."""
+        found = invoices()
+        issues = cross_order_duplicates(found)
+        for key, more in price_history(found)[0].items():
+            issues[key] = issues.get(key, []) + more
+        return issues
 
     def review(order: Order, repeats: dict[str, list[Issue]] | None = None) -> dict[str, Any]:
         files = store.documents(order)
         links = store.links(order.key)
         documents = apply_links([document for _, _, document in files], links)
-        found = match(documents) + (repeated() if repeats is None else repeats).get(order.key, [])
+        found = match(documents) + (across_orders() if repeats is None else repeats).get(order.key, [])
         latest = {entry["issue"]: entry for entry in store.history(order.key)}
         issues: list[dict[str, Any]] = []
         for issue in found:
@@ -137,7 +145,7 @@ def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -
         }
 
     def reviewed() -> list[dict[str, Any]]:
-        repeats = repeated()
+        repeats = across_orders()
         return [review(order, repeats) for order in store.orders()]
 
     def known(key: str) -> Order:
@@ -211,6 +219,12 @@ def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -
             raise HTTPException(422, str(error)) from error
         if body.action == "item" and (quantity is None or not body.description.strip()):
             raise HTTPException(422, "An item needs a description and a quantity")
+        if body.action == "ignore":
+            store.learn(store.supplier_of(file_id), "ignore", pattern(text), text)
+        if body.action == "undo":
+            text_now = next((r["text"] for r in pages.lines(name, data)
+                             if (r["page"], r["line"]) == (body.page, body.line)), "")
+            store.forget(store.supplier_of(file_id), "ignore", pattern(text_now))
         store.correct(
             file_id, body.page, body.line, body.action, sku=body.sku, description=body.description,
             quantity="" if quantity is None else str(quantity),
@@ -265,6 +279,19 @@ def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -
             row["findings"].update(issue["code"] for issue in order["issues"])
         return sorted(rows.values(), key=lambda r: (-r["at_risk"], -r["open"], r["supplier"]))
 
+    @app.get("/api/prices")
+    def prices() -> list[dict[str, str]]:
+        return price_history(invoices())[1]
+
+    @app.get("/api/learned")
+    def learned() -> list[dict[str, str]]:
+        return store.learned()
+
+    @app.delete("/api/learned")
+    def forget(supplier: str, kind: str, key: str) -> dict[str, bool]:
+        store.forget(supplier, kind, key)
+        return {"forgotten": True}
+
     @app.post("/api/orders/{key}/decisions")
     def decide(key: str, body: Decision) -> dict[str, Any]:
         order = known(key)
@@ -286,11 +313,14 @@ def create_app(database: str | Path = Path("opsledger.db"), work: bool = True) -
         if not billed or not billed["billed"] or not ordered or not ordered["ordered"]:
             raise HTTPException(422, "Link a billed item to an ordered item")
         store.link(key, body.billed_sku, body.po_sku)
+        store.learn(supplier_key(order.supplier), "alias", body.billed_sku, body.po_sku)
         return review(order)
 
     @app.delete("/api/orders/{key}/links/{billed_sku:path}")
     def unlink(key: str, billed_sku: str) -> dict[str, Any]:
+        order = known(key)
         store.unlink(key, billed_sku)
+        store.forget(supplier_key(order.supplier), "alias", billed_sku)
         return review(known(key))
 
     @app.get("/api/export.csv", response_class=PlainTextResponse)

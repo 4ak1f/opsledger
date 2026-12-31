@@ -4,6 +4,8 @@ import re
 from dataclasses import replace
 from decimal import Decimal
 
+from .checks import currency, gstins
+from .corrections import pattern as line_shape
 from .lines import MONEY, adds_up, candidates, line_sum
 from .money import amounts, to_decimal
 from .reader import ExtractError, Row, read_rows
@@ -157,6 +159,15 @@ def supplier_name(rows: list[Row]) -> str:
     return next((m[1].strip() for row in rows if (m := SUPPLIER_RE.search(row.text))), "")
 
 
+def letterhead(rows: list[Row]) -> str:
+    """The first line that looks like a name, used to recognise a supplier someone named before."""
+    skip = r"(?i).*(invoice|purchase order|delivery note|packing slip|contract|page \d|print date|:).*"
+    for row in rows[:8]:
+        if sum(c.isalpha() for c in row.text) >= 6 and not re.fullmatch(skip, row.text):
+            return line_shape(row.text)
+    return ""
+
+
 def stated_total(rows: list[Row]) -> Decimal | None:
     found: list[tuple[int, int, Decimal]] = []
     for position, row in enumerate(rows):
@@ -266,6 +277,7 @@ def from_rows(name: str, rows: list[Row]) -> Document:
                 unread.append(here)
 
     total = stated_total(rows)
+    texts = [row.text for row in rows]
     extra = sum((c.amount for c in charges), Decimal(0))
     if not adds_up(items, total, extra):
         # The header-based reading does not reconcile. Take another reading only if it does.
@@ -287,5 +299,5 @@ def from_rows(name: str, rows: list[Row]) -> Document:
     po_number = (po_number or f"NO-PO-{number}").replace("/", "-")
     return Document(
         kind, number, po_number, tuple(items), total, tuple(unread), tuple(charges),
-        supplier_name(rows),
+        supplier_name(rows), currency=currency(texts), gstins=gstins(texts), letterhead=letterhead(rows),
     )

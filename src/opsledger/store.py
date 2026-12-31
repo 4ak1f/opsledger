@@ -82,6 +82,13 @@ FIXES = Table(
     Column("text", Text, server_default=""),
     Column("at", String(30)),
 )
+LEARNED = Table(
+    "learned", metadata,
+    Column("supplier", String(300), primary_key=True),
+    Column("kind", String(12), primary_key=True),
+    Column("key", String(700), primary_key=True),
+    Column("value", String(700)),
+)
 # Columns added after the first release, with the SQL that adds them to an older database.
 ADDED = {("decisions", "seen"): "TEXT DEFAULT ''", ("decisions", "seq"): "BIGINT",
          ("files", "supplier"): "VARCHAR(300) DEFAULT ''"}
@@ -141,6 +148,9 @@ class Store:
 
     def add(self, name: str, data: bytes) -> Document:
         document = extract(name, data)
+        if not document.supplier and document.letterhead:
+            known = {r["key"]: r["value"] for r in self.learned(kind="letterhead")}
+            document = replace(document, supplier=known.get(document.letterhead, ""))
         same = self._all(select(FILES.c.id).where(FILES.c.name == name, FILES.c.data == data))
         if not same:
             self._change(insert(FILES).values(
@@ -181,6 +191,7 @@ class Store:
                 data = self._all(select(FILES.c.data).where(FILES.c.id == row.id))[0].data
                 self._read[row.id] = extract(row.name, data)
             document = corrections.apply(self._read[row.id], self.corrections(row.id))
+            document = self._taught(document, row.id, supplier_key(row.supplier or ""))
             document = replace(document, supplier=row.supplier or "", file_id=row.id)
             found.append((row.id, row.name, document))
         return found
@@ -200,7 +211,58 @@ class Store:
         query = select(FIXES).where(FIXES.c.file_id == file_id).order_by(FIXES.c.seq)
         return [dict(row._mapping) for row in self._all(query)]
 
+    # What has been learned about a supplier from a person's own corrections
+
+    def learn(self, supplier: str, kind: str, key: str, value: str) -> None:
+        if not supplier or not key:
+            return
+        self.forget(supplier, kind, key)
+        self._change(insert(LEARNED).values(supplier=supplier, kind=kind, key=key, value=value))
+
+    def forget(self, supplier: str, kind: str, key: str) -> None:
+        c = LEARNED.c
+        self._change(delete(LEARNED).where(c.supplier == supplier, c.kind == kind, c.key == key))
+
+    def learned(self, supplier: str | None = None, kind: str | None = None) -> list[dict[str, str]]:
+        query = select(LEARNED).order_by(LEARNED.c.supplier, LEARNED.c.kind, LEARNED.c.key)
+        if supplier is not None:
+            query = query.where(LEARNED.c.supplier == supplier)
+        if kind is not None:
+            query = query.where(LEARNED.c.kind == kind)
+        return [dict(row._mapping) for row in self._all(query)]
+
+    def _taught(self, document: Document, file_id: int, supplier: str) -> Document:
+        """Apply this supplier's rules. A correction made to this very file is left as it is."""
+        if not supplier:
+            return document
+        rules = self.learned(supplier=supplier)
+        aliases = {r["key"]: r["value"] for r in rules if r["kind"] == "alias"}
+        ignored = {r["key"] for r in rules if r["kind"] == "ignore"}
+        by_hand = set(corrections.standing(self.corrections(file_id)))
+
+        def skip(page: int, line: int, words: str) -> bool:
+            return (page, line) not in by_hand and corrections.pattern(words) in ignored
+
+        return replace(
+            document,
+            items=tuple(
+                replace(i, sku=aliases.get(i.sku, i.sku)) for i in document.items
+                if not skip(i.evidence.page, i.evidence.line, i.evidence.text)
+            ),
+            unread=tuple(u for u in document.unread if not skip(u.page, u.line, u.text)),
+        )
+
+    def supplier_of(self, file_id: int) -> str:
+        rows = self._all(select(FILES.c.supplier).where(FILES.c.id == file_id))
+        return supplier_key(rows[0].supplier or "") if rows else ""
+
     def set_supplier(self, file_id: int, supplier: str) -> bool:
+        if (found := self.file(file_id)) and supplier.strip():
+            try:
+                head = extract(*found).letterhead
+            except ExtractError:
+                head = ""
+            self.learn(head and supplier_key(supplier), "letterhead", head, supplier.strip())
         statement = update(FILES).where(FILES.c.id == file_id).values(supplier=supplier.strip())
         return bool(self._change(statement).rowcount)
 

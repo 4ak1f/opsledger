@@ -6,6 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from rapidfuzz import fuzz
 
+from .checks import gstin_is_valid, pack_size, tax_problems
 from .records import Document, Evidence, Item
 
 CENT = Decimal("0.01")
@@ -148,6 +149,12 @@ def _document_issues(document: Document) -> list[Issue]:
             source = (_source(document, item.evidence),)
             evidence = (_cite(document, item),)
             issues.append(Issue("LINE_TOTAL", key, message, evidence, _money(gap), sources=source))
+    for number in document.gstins:
+        if not gstin_is_valid(number):
+            message = f"GST number {number} on {document.number} fails its check digit"
+            issues.append(Issue("BAD_TAX_NUMBER", number, message, ()))
+    for label, message, money in tax_problems(document):
+        issues.append(Issue("TAX_MISMATCH", f"{document.number}-{label}", message, (), money))
     if document.kind == "invoice":
         for charge in document.charges:
             if charge.label in ("shipping", "freight"):
@@ -196,6 +203,12 @@ def match(documents: list[Document], price_tolerance: Decimal = CENT) -> list[Is
     for kind, label in (("po", "purchase order"), ("delivery", "delivery note"), ("invoice", "invoice")):
         if kind not in present:
             issues.append(Issue("MISSING_DOCUMENT", kind, f"No {label} uploaded", ()))
+    agreed_in = {d.currency for d in documents if d.kind == "po" and d.currency}
+    for document in documents:
+        if document.kind == "invoice" and document.currency and agreed_in - {document.currency}:
+            ordered_in = ", ".join(sorted(agreed_in))
+            message = f"{document.number} is in {document.currency}, the order is in {ordered_in}"
+            issues.append(Issue("CURRENCY_MISMATCH", document.number, message, ()))
     issues += _duplicates([d for d in documents if d.kind == "invoice"])
     if "invoice" not in present or "po" not in present:
         return issues
@@ -206,6 +219,12 @@ def match(documents: list[Document], price_tolerance: Decimal = CENT) -> list[Is
         billed = _quantity(found)
         sources = tuple(_source(d, i.evidence) for kind in kinds for d, i in lines[kind].get(sku, []))
         first = len(issues)
+        ordered_lines = lines["po"].get(sku, [])
+        size = max((pack_size(i.description) for _, i in ordered_lines + found), default=0)
+        wanted = _quantity(ordered_lines)
+        if size > 1 and wanted and billed != wanted and billed in (wanted * size, wanted / size):
+            message = f"Billed {billed}, ordered {wanted}: one side may count packs of {size}"
+            issues.append(Issue("UNIT_CHECK", sku, message, cited))
         price = found[0][1].unit_price or ZERO
         if sku not in lines["po"]:
             message = f"{sku} is billed but was never ordered"
@@ -255,6 +274,35 @@ def cross_order_duplicates(invoices: list[tuple[str, int, str, Document]]) -> di
             key = f"{invoice.number}-{there.po_number}"
             issues[here].append(Issue("REPEATED_INVOICE", key, message, (), money))
     return issues
+
+
+def price_history(
+    invoices: list[tuple[str, int, str, Document]], rise: Decimal = Decimal("0.05")
+) -> tuple[dict[str, list[Issue]], list[dict[str, str]]]:
+    """Follow what each supplier charges for an item from one order to the next.
+
+    Returns findings by order key, and every price seen, oldest upload first.
+    """
+    first: dict[tuple[str, str], tuple[str, Decimal]] = {}
+    issues: dict[str, list[Issue]] = defaultdict(list)
+    history = []
+    for order, _, supplier, invoice in sorted(invoices, key=lambda entry: entry[1]):
+        if not supplier:
+            continue
+        for item in invoice.items:
+            if not item.unit_price:
+                continue
+            history.append({"supplier": supplier, "sku": item.sku, "price": str(item.unit_price),
+                            "order": order, "invoice": invoice.number})
+            start_order, start = first.setdefault((supplier, item.sku), (order, item.unit_price))
+            if start_order != order and item.unit_price > start * (1 + rise):
+                percent = ((item.unit_price / start - 1) * 100).quantize(Decimal(1))
+                since = start_order.split("~")[0]
+                message = f"Price up {percent}% since {since}: {start} to {item.unit_price}"
+                source = (Source(invoice.file_id, item.evidence.page, item.evidence.line),)
+                evidence = (_cite(invoice, item),)
+                issues[order].append(Issue("PRICE_CREEP", item.sku, message, evidence, sources=source))
+    return issues, history
 
 
 def at_risk(issues: list[Issue]) -> Decimal:

@@ -2,11 +2,13 @@
 
 **Check what you are asked to pay against what you ordered and what arrived.**
 
-**Status:** v0.15.0, in active development. On 300 real advertising invoices it had not been tuned on, it
+**Status:** v0.16.0, in active development. On 300 real advertising invoices it had not been tuned on, it
 found 73% of item lines, and 77% of the lines it read were right. Check its readings before you rely on
 them. All measurements, including what did not work, are in [docs/RESULTS.md](docs/RESULTS.md).
 
 ![Review screen](docs/review.png)
+
+![The same order in the dark theme](docs/dark.png)
 
 ## The problem
 
@@ -100,4 +102,4 @@ python -m opsledger --fetch-mail                          # queue attachments of
 
 `pip install -e ".[dev]"`, then `ruff check .`, `mypy`, `pytest`. The screen's source is in `web/`
 (`npm ci && npm run build`; built files are committed, so running needs only Python).
-MIT licence. The sheet-stack component comes from React Bits and has its own notice in `web/src/vendor/`.
+MIT licence.

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.16.0
+
+Interface rebuilt.
+
+- Each item now flows from order to delivery to invoice as one ribbon, so a shortfall or an extra charge breaks the shape.
+- Findings are a ledger with one open at a time, in place of a stack of cards. Clicking an item opens its finding.
+- A, Q and R approve, query or reject; N and P move between findings.
+- A pointer that wraps the control under it and says what a click will do. It is off on touch screens and with reduced motion.
+- Motion for order changes, the selected order, stamps, amounts and the source highlight.
+- A new colour grade that runs warm while orders have open findings and cool once they are settled, with new typefaces.
+- The first screen is three sheets you can drag, with matching lines lit across them.
+- Removed the card stack component taken from React Bits.
+
 ## 0.15.0
 
 - Documentation: user guide, architecture with diagrams, code walkthrough, readiness check.

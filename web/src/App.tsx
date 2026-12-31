@@ -1,12 +1,13 @@
 import { Download, FilePlus2, Search } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, type Order } from "./api";
 import { OrderView } from "./OrderView";
 import { SupplierTable } from "./SupplierTable";
-import { Mark, slips } from "./Brand";
+import { Mark } from "./Brand";
+import { LightTable } from "./LightTable";
+import { Money } from "./Money";
 import { ThemeSwitch } from "./theme";
-import { Summary } from "./Summary";
-import Stack from "./vendor/Stack";
 
 export function App() {
   const [orders, setOrders] = useState<Order[] | null>(null);
@@ -72,6 +73,12 @@ export function App() {
   useEffect(() => {
     if (onScreen && onScreen !== selected) setSelected(onScreen);
   }, [onScreen, selected]);
+  const risk = list.reduce((sum, o) => sum + Number(o.at_risk), 0);
+  const findings = list.reduce((sum, o) => sum + o.open, 0);
+  const most = Math.max(...list.map((o) => Number(o.at_risk)), 1);
+  // The light in the room follows the work: warm while money is in question, cool once it is settled.
+  const heat = list.length ? list.filter((o) => o.open).length / list.length : 0.5;
+  useEffect(() => document.documentElement.style.setProperty("--heat", String(heat)), [heat]);
   const next = list.find((o) => o.open && o.key !== order?.key);
   const show = (key: string) => { setSelected(key); setView("orders"); };
 
@@ -106,15 +113,20 @@ export function App() {
         </div>
         {!empty && orders && (
           <>
+            <section className="totals" aria-label="Summary">
+              <p><Money value={risk} /></p>
+              <small>in question, across {findings} open {findings === 1 ? "finding" : "findings"}. {list.filter((o) => !o.open).length} of {list.length} orders clear.</small>
+            </section>
             <div className="views" role="tablist">
               {(["orders", "suppliers"] as const).map((v) => (
                 <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>
-                  {v === "orders" ? "Orders" : "Suppliers"}
+                  {view === v && <motion.i layoutId="tab" className="glide" />}
+                  <span>{v === "orders" ? "Orders" : "Suppliers"}</span>
                 </button>
               ))}
             </div>
             <label className="find">
-              <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+              <Search size={16} strokeWidth={1.75} aria-hidden="true" />
               <input ref={search} type="search" value={find} placeholder="Order or supplier" aria-label="Find an order or supplier"
                 onChange={(e) => { setFind(e.target.value); setView("orders"); }} />
             </label>
@@ -124,26 +136,27 @@ export function App() {
             </label>
             <ul className="orders" aria-label="Purchase orders">
               {shown.map((o) => (
-                <li key={o.key}>
-                  <button
-                    aria-current={view === "orders" && o.key === order?.key}
-                    onClick={() => { setSelected(o.key); setView("orders"); }}
-                  >
+                <motion.li key={o.key} layout="position" transition={{ type: "spring", stiffness: 400, damping: 36 }}>
+                  <button aria-current={view === "orders" && o.key === order?.key} onClick={() => show(o.key)}>
+                    {view === "orders" && o.key === order?.key && (
+                      <motion.i layoutId="here" className="glide" transition={{ type: "spring", stiffness: 500, damping: 40 }} />
+                    )}
                     <span><span className="mono">{o.po}</span>{o.supplier && <small>{o.supplier}</small>}</span>
                     <span className={o.open ? "count open" : "count"}>{o.open ? `${o.open} open` : "clear"}</span>
+                    <motion.i className="weight" aria-hidden="true" initial={false} animate={{ scaleX: Number(o.at_risk) / most }} />
                   </button>
-                </li>
+                </motion.li>
               ))}
               {!shown.length && <li className="none">No order matches</li>}
             </ul>
-            <p className="keys"><kbd>/</kbd> search <kbd>J</kbd> <kbd>K</kbd> move between orders</p>
+            <p className="keys"><kbd>/</kbd> search <kbd>J</kbd><kbd>K</kbd> orders <kbd>N</kbd><kbd>P</kbd> findings <kbd>A</kbd><kbd>Q</kbd><kbd>R</kbd> answer</p>
           </>
         )}
         <div className="tools">
-          <button className="primary" onClick={add}><FilePlus2 size={16} strokeWidth={1.5} aria-hidden="true" />Add documents</button>
+          <button className="primary" onClick={add}><FilePlus2 size={16} strokeWidth={1.75} aria-hidden="true" />Add documents</button>
           {!empty && (
             <a className="button" href="/api/export.csv" download="opsledger.csv">
-              <Download size={16} strokeWidth={1.5} aria-hidden="true" />Export CSV
+              <Download size={16} strokeWidth={1.75} aria-hidden="true" />Export CSV
             </a>
           )}
         </div>
@@ -153,7 +166,13 @@ export function App() {
         />
       </aside>
 
-      {dragging && <div className="drop" aria-hidden="true"><Mark /><p>Drop to add these documents</p></div>}
+      <AnimatePresence>
+        {dragging && (
+          <motion.div className="drop" aria-hidden="true" initial={{ opacity: 0, scale: 1.04 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}>
+            <Mark /><p>Drop to add these documents</p>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <main>
         {busy && <p className="notice working" role="status">{busy}</p>}
@@ -171,21 +190,19 @@ export function App() {
               </div>
               <small>PDF, scan, photo or text. Files stay on this computer.</small>
             </div>
-            <div className="pile">
-              <Stack cards={slips} layout="fan" sendToBackOnClick visible={3} spread={0.8} depth={0.3} radius={8} tilt={8} shadow={false} />
-              <small>Click the top sheet to leaf through</small>
-            </div>
+            <LightTable />
           </section>
         ) : (
           orders && (
-            <>
-              <Summary orders={list} selected={view === "orders" ? order?.key : undefined}
-                select={(key) => { setSelected(key); setView("orders"); }} />
-              {view === "suppliers" ? <SupplierTable /> : order && (
-                <OrderView key={`${order.key} ${order.supplier}`} order={order} run={run}
-                  next={next && { po: next.po, show: () => show(next.key) }} />
-              )}
-            </>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div key={view === "suppliers" ? "suppliers" : `${order?.key} ${order?.supplier}`}
+                initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}>
+                {view === "suppliers" ? <SupplierTable /> : order && (
+                  <OrderView order={order} run={run} next={next && { po: next.po, show: () => show(next.key) }} />
+                )}
+              </motion.div>
+            </AnimatePresence>
           )
         )}
       </main>

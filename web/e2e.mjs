@@ -20,9 +20,19 @@ await page.getByLabel("Description").fill("Hex bolt M10");
 await page.getByLabel("Quantity").fill("100");
 await page.getByRole("button", { name: "Save as item" }).click();
 await page.getByRole("button", { name: "Undo correction" }).waitFor();
-if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/source.png` });
+if (process.env.SHOTS) {
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: `${process.env.SHOTS}/source.png` });
+}
 await page.getByRole("button", { name: "Undo correction" }).click();
 await page.getByRole("button", { name: "Close" }).click();
+// Clicking an item on the match opens its finding; N and P step through them.
+await page.locator(".item-row", { hasText: "WSH-010" }).click();
+await page.locator(".finding.open h4", { hasText: "Billed but not ordered" }).waitFor();
+await page.keyboard.press("p");
+await page.locator(".finding.open h4", { hasText: "Price differs" }).waitFor();
+await page.locator(".item-row", { hasText: "BLT-010" }).click();
+await page.locator(".finding.open h4", { hasText: "Billed more than arrived" }).waitFor();
 await page.getByLabel("Note").first().fill("Only 80 arrived");
 await page.getByRole("button", { name: "Reject" }).first().click();
 await page.locator(".stamp.reject").waitFor();
@@ -32,7 +42,10 @@ await page.getByLabel("Draft note").waitFor();
 assert.match(await page.getByLabel("Draft note").inputValue(), /Only 80 arrived/);
 await page.getByRole("tab", { name: "Suppliers" }).click();
 await page.getByRole("cell", { name: "Northfield Fasteners Ltd" }).waitFor();
-if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/suppliers.png` });
+if (process.env.SHOTS) {
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: `${process.env.SHOTS}/suppliers.png` });
+}
 await page.getByRole("tab", { name: "Orders" }).click();
 await page.setInputFiles("input[type=file]", {
   name: "late.txt", mimeType: "text/plain",
@@ -41,6 +54,7 @@ await page.setInputFiles("input[type=file]", {
 await page.getByRole("button", { name: /^PO-1001 Northfield/ }).click();
 await page.getByRole("heading", { name: "Same invoice on another order" }).waitFor();
 if (process.env.SHOTS) {
+  await page.waitForTimeout(1500);
   await page.screenshot({ path: `${process.env.SHOTS}/review.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 800 });
   await page.emulateMedia({ colorScheme: "dark" });

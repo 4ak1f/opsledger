@@ -63,7 +63,8 @@ Money in question per supplier, price changes, and every rule learned from your 
 
 ## Shortcuts
 
-`/` search, `J` and `K` next and previous order. The button beside the logo switches light and dark.
+`/` search, `J` and `K` next and previous order, `N` and `P` next and previous finding, `A`, `Q` and `R`
+approve, query or reject the open finding. Clicking an item in the match opens its finding. The button beside the logo switches light and dark.
 
 ## More than one person
 

@@ -1,3 +1,4 @@
+import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { call, type Supplier } from "./api";
 
@@ -34,7 +35,8 @@ export function SupplierTable() {
   const most = Math.max(...rows.map((r) => Number(r.at_risk)), 1);
   return (
     <div>
-    <div className="scroll panel">
+    <h2>Suppliers</h2>
+    <div className="scroll">
       <table aria-label="Suppliers">
         <thead>
           <tr><th>Supplier</th><th>Orders</th><th>With findings</th><th>Open findings</th><th>Money in question</th></tr>
@@ -47,7 +49,7 @@ export function SupplierTable() {
               <td>{r.orders_with_findings}</td>
               <td>{r.open}</td>
               <td className={Number(r.at_risk) > 0 ? "amount bad" : "amount"}>
-                <i style={{ width: `${(Number(r.at_risk) / most) * 96}px` }} />
+                <motion.i initial={{ width: 0 }} animate={{ width: (Number(r.at_risk) / most) * 120 }} transition={{ duration: 0.7 }} />
                 {Number(r.at_risk).toFixed(2)}
               </td>
             </tr>

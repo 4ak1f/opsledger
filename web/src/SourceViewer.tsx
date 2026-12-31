@@ -1,3 +1,4 @@
+import { motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, type Correction, type PageLine, type Source } from "./api";
 
@@ -51,7 +52,10 @@ export function SourceViewer({ source, run, close }: { source: Source; run: Run;
             alt={`Page ${source.page} of the original`}
             onLoad={() => mark.current?.scrollIntoView({ block: "center" })}
           />
-          <span
+          <motion.span
+            initial={{ scale: 1.6, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ delay: 0.15, type: "spring", stiffness: 300, damping: 24 }}
             ref={mark}
             className="mark"
             style={{

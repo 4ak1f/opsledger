@@ -6,6 +6,7 @@ with a single conditional update, which is safe with several workers on either d
 
 import re
 import secrets
+import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -151,6 +152,7 @@ class Store:
         metadata.create_all(self.engine)
         self._upgrade()
         self._read: dict[int, Document] = {}  # reading a scan is slow, so keep the result
+        self._saving = threading.Lock()  # so that two uploads of one file cannot both find it new
 
     def _upgrade(self) -> None:
         existing = inspect(self.engine)
@@ -174,11 +176,11 @@ class Store:
         if not document.supplier and document.letterhead:
             known = {r["key"]: r["value"] for r in self.learned(kind="letterhead")}
             document = replace(document, supplier=known.get(document.letterhead, ""))
-        same = self._all(select(FILES.c.id).where(FILES.c.data == data))
-        if not same:
-            self._change(insert(FILES).values(
-                po=document.po_number, name=name, data=data, supplier=document.supplier
-            ))
+        with self._saving:
+            if not self._all(select(FILES.c.id).where(FILES.c.data == data)):
+                self._change(insert(FILES).values(
+                    po=document.po_number, name=name, data=data, supplier=document.supplier
+                ))
         return document
 
     def orders(self) -> list[Order]:

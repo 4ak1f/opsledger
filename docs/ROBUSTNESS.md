@@ -44,6 +44,7 @@ hit one weakness each. Before 0.17.0, 64 behaved as they should; now all 89 do. 
 - A price written with its currency made the line vanish. A 13-digit barcode could be read as money.
 - Credit notes, quotations and statements were counted as bills. They are refused, with the reason.
 - The same purchase order uploaded twice doubled the ordered quantity and hid over-billing.
+- One file uploaded many times at the same moment could be saved more than once (caught by CI).
 - Very large ids and figures gave server errors.
 - German invoices: number, total and line wording; a delivery note number taken as the invoice number.
 

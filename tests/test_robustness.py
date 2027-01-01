@@ -2,17 +2,21 @@
 
 import io
 import shutil
+import threading
+import time
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
+from sqlalchemy import select
 
 from opsledger import isolate
 from opsledger.app import create_app
 from opsledger.extract import extract
 from opsledger.match import match
 from opsledger.reader import MAX_SCALED_PIXELS, ExtractError, pictures, resolution, scaled, upright
+from opsledger.store import FILES, Store
 
 PO = """PURCHASE ORDER
 Supplier: Acme Traders
@@ -254,3 +258,22 @@ def test_a_real_upright_receipt_is_not_turned():
     path = Path(__file__).parent / "data" / "sroie" / "004.jpg"
     image = scaled(pictures(path.name, path.read_bytes())[0])
     assert upright(image).tobytes() == image.tobytes()
+
+
+def test_one_file_sent_many_times_at_once_is_kept_once(tmp_path, monkeypatch):
+    """CI caught six copies: the look for an existing copy and the saving of one were separate steps."""
+    store = Store(tmp_path / "t.db")
+    look = store._all
+
+    def slow_look(query):
+        found = look(query)
+        time.sleep(0.05)  # widen the gap that a busy machine opens by chance
+        return found
+
+    monkeypatch.setattr(store, "_all", slow_look)
+    threads = [threading.Thread(target=store.add, args=("i.txt", BILL.encode())) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(look(select(FILES.c.id))) == 1

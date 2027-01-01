@@ -17,10 +17,11 @@ from .table import Column, header, item, split
 __all__ = ["Document", "Evidence", "ExtractError", "Item", "extract"]
 
 LINE_RE = re.compile(
-    r"^(?P<sku>[A-Z0-9][A-Z0-9-]{2,})\s+(?P<desc>.+?)\s+(?P<qty>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
-    r"(?:\s+(?P<price>\d[\d,]*\.\d{2}|\d[\d.]*,\d{2}))?$"
+    r"^(?P<sku>[A-Z0-9][A-Z0-9-]{2,})\s+(?P<desc>.+?)\s+(?P<qty>\d{1,3}(?:,\d{3}){1,3}(?:\.\d+)?|\d{1,12}(?:\.\d+)?)"
+    r"(?:\s+(?:(?:₹|\$|€|£|Rs\.?|INR|USD|EUR|GBP)\s?)?(?P<price>\d[\d,]{0,15}\.\d{2}|\d[\d.]{0,15},\d{2})"
+    r"(?:\s?(?:₹|€|£|INR|USD|EUR|GBP))?)?$"
 )
-REFERENCE = r"([A-Z0-9_/-]*\d[A-Z0-9_/-]*)"
+REFERENCE = r"([A-Z0-9_/-]*(?:\d\.(?=\d))*\d[A-Z0-9_/-]*(?:\.(?=\d)[0-9A-Z_/-]+)*)"
 PO_RE = re.compile(
     rf"\b(?:bestellnummer|bestell-?nr\.?|bon de commande n°?|क्रय आदेश संख्या|po reference|po number|"
     rf"po no\.?|po #|customer po|purchase order(?: number| no\.?| #)?)"
@@ -38,8 +39,11 @@ INVOICE_LABEL = re.compile(r"\binvoice\s*#", re.I)
 # A label that heads a column, with its value printed underneath.
 ORDER_LABEL = re.compile(r"(?<!alt )\b(?:contract\s*/\s*revision|order\s*#|contract\s*#)", re.I)
 NUMBER_RES = (
+    re.compile(rf"(?:rechnung(?: des versicherers)?|\(\d{{3}}\))\s*(?:nr\.?|#)[:#\s]*{REFERENCE}", re.I),
+    re.compile(rf"\bbeleg-?\s*(?:nr\.?|nummer)[:#\s]*{REFERENCE}", re.I),
+    re.compile(r"^facture\s+([A-Z]{1,4}[-/]?\d[A-Z0-9_/-]*)", re.I),
     re.compile(
-        rf"(?:rechnungs-?\s*(?:nummer|nr\.?)|lieferschein-?\s*(?:nummer|nr\.?)|facture\s*n[°o]\.?|"
+        rf"(?:rechnungs-?\s*(?:nummer|nr\.?)|facture\s*n[°o]\.?|"
         rf"numéro de facture|बीजक संख्या|इनवॉइस संख्या|बिल संख्या|चालान संख्या)[:#\s]*{REFERENCE}",
         re.I,
     ),
@@ -56,10 +60,11 @@ NUMBER_RES = (
 )
 # Lower rank wins when a document states several totals.
 TOTALS = (
-    (0, r"grand total|total ttc|gross total|gross amount|gesamtbetrag|rechnungsbetrag|कुल योग|"
+    (0, r"grand total|total ttc|gross total|gross amount|gesamtbetrag(?! der\b)|rechnungsbetrag|कुल योग|"
+        r"bruttosumme|rechnungssumme brutto|"
         r"कुल राशि"),
     (1, r"totals?(?! ht\b| tax| vat| amount due| due| spots)"),
-    (2, r"total amount due|total due|amount due"),
+    (2, r"total amount due|total due|amount due|due payable|zahlbetrag"),
     (3, r"balance due"),
 )
 # Only a labelled supplier is taken. A letterhead is not guessed at; a person can fill it in.
@@ -68,7 +73,7 @@ SUPPLIER_RE = re.compile(
 )
 CHARGE_RE = re.compile(
     r"^(tax|sales tax|vat|gst|cgst|sgst|igst|shipping|freight|discount|mwst|ust|tva|versand|livraison|"
-    r"जीएसटी)(?![^\W\d_])", re.I
+    r"steuerbetrag|steuerbasisbetrag ust|जीएसटी)(?![^\W\d_])", re.I
 )
 SUBTOTAL_RE = re.compile(r"^(sub ?-?total|total ht|zwischensumme|nettobetrag|sous-total|उप ?योग)", re.I)
 # A charge ends in an amount with two decimals, which keeps tax registration numbers out.
@@ -86,9 +91,32 @@ AGREED_RE = re.compile(
 )
 
 
+# A heading row that says the document is something other than a bill or an order.
+REFERENCE_TAIL = r"(?:\s*(?:no\.?|number|#)\s*[:#]?\s*\S+)?"
+NOT_A_BILL = (
+    (re.compile(r"(?:rechnungskor ?rektur|avoir)\b.{0,60}"),
+     "A credit note changes a bill and is not matched yet; adjust the order by hand"),
+    (re.compile(rf"(?:tax )?(?:credit (?:note|memo)|debit (?:note|memo)){REFERENCE_TAIL}"),
+     "A credit or debit note changes a bill and is not matched yet; adjust the order by hand"),
+    (re.compile(rf"(?:sales |price )?quotation{REFERENCE_TAIL}|(?:sales |price )?(?:quote|estimate)"
+                r"(?:\s*(?:no\.?|number|#)\s*[:#]?\s*\S+)?"),
+     "A quotation or estimate is not a bill; it was not imported"),
+    (re.compile(r"(?:statement of account|account statement|customer statement)"),
+     "A statement of account lists earlier bills; it was not imported"),
+)
+
+
 def kind_of(rows: list[Row]) -> str:
     texts = [r.text.lower() for r in rows]
-    if any(re.match(r"(lieferschein|bon de livraison|डिलीवरी चालान)", t) for t in texts):
+    own_number = any(re.search(r"\binv(?:oice)?\s*(?:#|number|no\b)\.?\s*:?\s*\S*\d", t) for t in texts[:25])
+    for t in texts[:12]:
+        for heading, why in NOT_A_BILL:
+            # "Estimate" also labels columns on some real invoices, which state their own number.
+            if heading.fullmatch(t.strip(" :")) and not (own_number and "estimate" in t):
+                raise ExtractError(why)
+    # "Lieferschein-Nr: ..." on an invoice only points at the delivery; it is not the heading.
+    note = r"(lieferschein|bon de livraison|डिलीवरी चालान)(?!\s*-?\s*(?:nr\b|nummer|datum|vom))"
+    if any(re.match(note, t) for t in texts):
         return "delivery"
     if any(re.match(r"(bestellung|bon de commande|क्रय आदेश)(?!.*(संख्या|n°))", t) and ":" not in t
            for t in texts):
@@ -104,15 +132,22 @@ def kind_of(rows: list[Row]) -> str:
     numbered = any(re.search(r"\binv(?:oice)?\s*(?:#|number|no\b|date)", t) for t in texts[:25])
     if not numbered and any(AGREED_RE.search(t) for t in texts if len(t) < 60):
         return "po"
-    billed = r"invoice|\bbill\b|\brechnung|\bfacture\b|बीजक|इनवॉइस|कर चालान"
+    billed = (r"invoice|\bbill\b|\brechnung|(?:handels|schluss|teil|abschlags)rechnung|\bfacture\b|"
+              r"बीजक|इनवॉइस|कर चालान")
     return "invoice" if any(re.search(billed, t) for t in texts) else ""
 
 
-def document_number(rows: list[Row]) -> str:
-    for pattern in NUMBER_RES:
+# A delivery note's own number. On an invoice the same words only point at the delivery.
+DELIVERY_NUMBER = re.compile(rf"lieferschein-?\s*(?:nummer|nr\.?)[:#\s]*{REFERENCE}", re.I)
+
+
+def document_number(rows: list[Row], kind: str = "") -> str:
+    for pattern in ((DELIVERY_NUMBER, *NUMBER_RES) if kind == "delivery" else NUMBER_RES):
         for row in rows:
             if match := pattern.search(row.text):
-                return match[1]
+                # Letter spacing in some PDFs splits the first figure off: "Nr. 4 71102".
+                rest = re.match(r" (\d{4,}[A-Z0-9/_-]*)", row.text[match.end(1) :])
+                return match[1] + rest[1] if rest and len(match[1]) == 1 else match[1]
     return _under_label(rows, INVOICE_LABEL)
 
 
@@ -193,7 +228,9 @@ def stated_total(rows: list[Row]) -> Decimal | None:
             # A total normally starts its row. Side-by-side blocks can push it to the middle,
             # where it is accepted only when written with a colon.
             start = re.match(rf"(?:{words})\b", row.text, re.I)
-            inside = re.search(rf"(?<!sub )(?<!sub)(?<![\w-])(?:{words})\s*\$?:", row.text, re.I)
+            inside = re.search(
+                rf"(?<!sub )(?<!sub)(?<!net )(?<!vat )(?<![\w-])(?:{words})\s*\$?:", row.text, re.I
+            )
             # "Gross total" cannot mean anything else, so it counts wherever it stands.
             gross = re.search(r"\bgross total\b", row.text, re.I) if rank == 0 else None
             if match := start or inside or gross:
@@ -251,7 +288,7 @@ def from_rows(name: str, rows: list[Row], ask: Ask | None = None) -> Document:
     kind = kind_of(rows)
     if not kind:
         raise ExtractError(f"{name}: no purchase order, delivery note or invoice heading")
-    number = document_number(rows)
+    number = document_number(rows, kind)
     references = [m[1] for row in rows if (m := PO_RE.search(row.text))]
     order = order_number(rows)
     po_number = references[0] if references else order

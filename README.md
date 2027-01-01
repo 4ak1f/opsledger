@@ -50,9 +50,11 @@ flowchart LR
 | 300 real TV advertising invoices, held out: imported | 182 (0 before the rework) |
 | Order number right / gross total right | 260 of 288 / 260 of 294 |
 | Item line amounts found / read lines right | 73% / 77% |
-| 200 invoice images, held out: total right | 171 of 172 |
+| 200 template-generated invoice images (FATURA2, not real bills): total right | 171 of 172 |
 | Supplier names from California purchase orders | 1,478 spellings joined into 705 groups |
 | Local AI model on 12 hard documents | no gain, so off by default |
+| 1,136 real PDFs from pdf.js and 626 real scanned receipts | no crashes or hangs |
+| 148 sample German e-invoices (rules tuned on them): total right | 87 of 90 imported |
 
 ## Documentation
 
@@ -62,6 +64,7 @@ flowchart LR
 | [Architecture](docs/ARCHITECTURE.md) | How it works, with diagrams, data model and security |
 | [Code walkthrough](docs/WALKTHROUGH.md) | Where things are and the reasons behind them |
 | [Results](docs/RESULTS.md) | Every measurement, data source and failure |
+| [Robustness](docs/ROBUSTNESS.md) | Bad, unusual and large input, with datasets and what still fails |
 | [Plan](docs/PLAN.md) and [changelog](CHANGELOG.md) | What was done when |
 
 ## Options
@@ -91,8 +94,9 @@ python -m opsledger --fetch-mail                          # queue attachments of
 
 - Roughly one line in four read from unfamiliar layouts is wrong, and about a third of the test documents
   are refused.
-- German and French were checked on three real files only, Hindi on none, Dutch not supported.
-- OCR has had little testing on photographs.
+- German was tuned on published sample e-invoices and French on very few files; Hindi has not been tried on
+  a real document; Dutch is not supported.
+- OCR has had little testing on photographs, and none on handwriting.
 - No currency conversion.
 - It listens on your own machine only; sign-in is not hardened for a network.
 - The approval limit covers approving and removing documents. A clerk can still correct lines or link item

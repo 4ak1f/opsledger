@@ -6,21 +6,54 @@ from typing import Any
 import pdfplumber
 from PIL import Image
 
-from .reader import IMAGE_FORMATS, ExtractError, Row, read_rows
+from . import isolate
+from .reader import (
+    IMAGE_SUFFIXES,
+    OCR_DPI,
+    ExtractError,
+    Row,
+    pictures,
+    read_rows,
+    resolution,
+    scaled,
+    upright,
+)
 
 DPI = 110
+
+
+def _draw(data: bytes, page: int) -> Image.Image | None:
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        if not 1 <= page <= len(pdf.pages):
+            return None
+        found = pdf.pages[page - 1]
+        dpi = min(DPI, resolution(found.width, found.height))
+        image: Image.Image = found.to_image(resolution=dpi).original
+        return image
+
+
+def _pdf_sizes(data: bytes) -> dict[int, tuple[float, float]]:
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        return {n: (float(p.width), float(p.height)) for n, p in enumerate(pdf.pages, start=1)}
 
 
 def picture(name: str, data: bytes, page: int) -> bytes | None:
     """A PNG of one page, or None for plain text, which is shown as text."""
     lower = name.lower()
+    image: Image.Image
     if lower.endswith(".pdf"):
-        with pdfplumber.open(io.BytesIO(data)) as pdf:
-            if not 1 <= page <= len(pdf.pages):
-                return None
-            image: Image.Image = pdf.pages[page - 1].to_image(resolution=DPI).original
-    elif lower.endswith((".png", ".jpg", ".jpeg")) and page == 1:
-        image = Image.open(io.BytesIO(data), formats=IMAGE_FORMATS)
+        try:
+            drawn = isolate.run(_draw, data, page)
+        except isolate.Failed:
+            return None
+        if drawn is None:
+            return None
+        image = drawn
+    elif lower.endswith(IMAGE_SUFFIXES):
+        found = pictures(name, data)
+        if not 1 <= page <= len(found):
+            return None
+        image = upright(scaled(found[page - 1]))
         image.thumbnail((1400, 2000))
     else:
         return None
@@ -33,12 +66,17 @@ def _page_sizes(name: str, data: bytes) -> dict[int, tuple[float, float]]:
     """Width and height of each page in the units that word positions use."""
     lower = name.lower()
     if lower.endswith(".pdf"):
-        with pdfplumber.open(io.BytesIO(data)) as pdf:
-            return {n: (float(p.width), float(p.height)) for n, p in enumerate(pdf.pages, start=1)}
-    if lower.endswith((".png", ".jpg", ".jpeg")):
-        image = Image.open(io.BytesIO(data), formats=IMAGE_FORMATS)
-        width = 8.27 * 72  # photographs are read as if A4 wide
-        return {1: (width, width * image.height / image.width)}
+        try:
+            found_sizes: dict[int, tuple[float, float]] = isolate.run(_pdf_sizes, data)
+        except isolate.Failed:
+            return {}
+        return found_sizes
+    if lower.endswith(IMAGE_SUFFIXES):
+        sizes = {}
+        for number, found in enumerate(pictures(name, data), start=1):
+            image = upright(scaled(found))  # word positions are in points at the reading resolution
+            sizes[number] = (image.width * 72 / OCR_DPI, image.height * 72 / OCR_DPI)
+        return sizes
     return {}
 
 

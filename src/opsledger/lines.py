@@ -11,12 +11,46 @@ from .money import to_decimal
 from .reader import Row
 from .records import Evidence, Item
 
-MONEY = re.compile(r"(?<![\w.,])\$?(-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})(?![\w.,%])")
+MONEY = re.compile(
+    r"(?<![\w.,])\$?(-?(?:\d{1,2}(?:,\d{2}){1,4},\d{3}|\d{1,3}(?:,\d{3}){1,3}|\d{1,12})\.\d{2})(?![\w.,%])"
+)
 COUNT = re.compile(r"(?<![\w.,:$/-])(\d{1,4})\s*$")
 FLAGGED = re.compile(r"^[A-Z]\s+\d{1,3}\s")
 NUMBERED = re.compile(r"^(?:[A-Z]\s+)?\d{1,3}(?:\.0)?\s")
 DATED = re.compile(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b")
 NOT_AN_ITEM = re.compile(r"total|balance|commission|\btax\b|amount due|payment|^week", re.I)
+
+
+# Comma or point decimals, as German, French and many other invoices write them.
+FIGURE = r"(?:\d{1,3}(?:\.\d{3}){1,3},\d{2,4}|\d{1,12},\d{2,4}|\d{1,3}(?:,\d{3}){1,3}\.\d{2}|\d{1,12}\.\d{2})"
+UNIT = r"(?:\s*(?!x\b)[A-Za-zÀ-ÿ]{1,8}\.?)?"
+# "... 20 Stk. 9,90 198,00 19": quantity, unit, price, line total, tax rate.
+IN_A_ROW = re.compile(
+    rf"\s(\d{{1,6}}){UNIT}\s+[€$£]?\s?({FIGURE})\s?[€$£]?\s+({FIGURE})(?:\s?[€$£])?(?:\s+\d{{1,2}}\s?%?)?$"
+)
+# "... 9,9000 20 Stk 19 %" with the line total on one of the next two rows.
+PRICE_FIRST = re.compile(rf"\s({FIGURE})\s+(\d{{1,6}}){UNIT}(?:\s+\d{{1,2}}\s?%)?$")
+ENDS_IN_FIGURE = re.compile(rf"(?<![\w.,])({FIGURE})(?:\s?[€$£])?$")
+
+
+def _proven(rows: list[Row]) -> list[Item]:
+    """Rows whose own figures multiply out, whatever the columns are called."""
+    found = []
+    for position, row in enumerate(rows):
+        if NOT_AN_ITEM.search(row.text):
+            continue
+        if match := IN_A_ROW.search(row.text):
+            quantity, price, amount = map(to_decimal, match.groups())
+            if quantity and abs(quantity * price - amount) <= Decimal("0.01"):
+                found.append(_item(row, quantity, price, amount, match.start()))
+        elif match := PRICE_FIRST.search(row.text):
+            price, quantity = to_decimal(match[1]), to_decimal(match[2])
+            for below in rows[position + 1 : position + 3]:
+                end = ENDS_IN_FIGURE.search(below.text)
+                if end and quantity and abs(quantity * price - to_decimal(end[1])) <= Decimal("0.01"):
+                    found.append(_item(row, quantity, price, to_decimal(end[1]), match.start()))
+                    break
+    return found
 
 
 def _item(row: Row, quantity: Decimal, price: Decimal, amount: Decimal, end: int) -> Item:
@@ -55,7 +89,9 @@ def proven(rows: list[Row]) -> list[Item]:
         count = COUNT.search(row.text[: found[-2].start()])
         if count and Decimal(count[1]) and Decimal(count[1]) * price == amount:
             items.append(_item(row, Decimal(count[1]), price, amount, count.start()))
-    return items
+    seen = {(i.evidence.page, i.evidence.line) for i in items}
+    items += [i for i in _proven(rows) if (i.evidence.page, i.evidence.line) not in seen]
+    return sorted(items, key=lambda i: (i.evidence.page, i.evidence.line))
 
 
 def candidates(rows: list[Row]) -> list[list[Item]]:

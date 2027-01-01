@@ -1,5 +1,9 @@
 # Measured results
 
+## Robustness, 1 Jan 2027, version 0.17.0
+
+Runs on real public files and on inputs built to break things are in [ROBUSTNESS.md](ROBUSTNESS.md).
+
 ## Readiness check, 1 Jan 2027, version 0.15.0
 
 | Check | Result |

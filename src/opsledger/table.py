@@ -18,6 +18,8 @@ NAMES = {
     "pos": "other", "pos.": "other",  # a row number, not a quantity
     # German, French, Hindi
     "beschreibung": "description", "bezeichnung": "description", "menge": "quantity",
+    "artikelbeschreibung": "description", "anzahl": "quantity", "nettopreis": "price",
+    "nettobetrag": "amount", "gesamtpreis": "amount", "einheitspreis": "price",
     "einzelpreis": "price", "vk-preis": "price", "betrag": "amount", "zeilenbetrag": "amount",
     "rabatt %": "discount", "désignation": "description", "quantité": "quantity", "nombre": "quantity",
     "qté": "quantity", "prix unitaire": "price", "p.u. ht": "price", "montant": "amount",

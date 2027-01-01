@@ -18,6 +18,8 @@ jobs:
       - run: ruff check .
       - run: mypy
       - run: pytest -q
+      - run: python scripts/stress.py
+        if: runner.os == 'Linux'
   web:
     runs-on: ubuntu-latest
     steps:

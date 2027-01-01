@@ -161,7 +161,7 @@ export function App() {
           )}
         </div>
         <input
-          ref={picker} type="file" multiple hidden accept=".pdf,.txt,.png,.jpg,.jpeg"
+          ref={picker} type="file" multiple hidden accept=".pdf,.txt,.csv,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp"
           onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ""; }}
         />
       </aside>

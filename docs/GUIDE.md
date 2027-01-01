@@ -92,4 +92,6 @@ Mail intake has only been tested against a stand-in, not a live mailbox.
 | `opsledger` is not recognised | Use `python -m opsledger` |
 | The screen looks old after updating | Press Ctrl+F5 |
 | "not a readable PDF or image" on a scan | Check that `tesseract --version` works |
+| A Word or Excel file is refused | Save it as PDF or CSV. Read: PDF, PNG, JPEG, TIFF, WEBP, BMP, CSV, text |
+| "could not be read, it took longer than" | The PDF is damaged or enormous; print it to a new PDF |
 | Port already in use | `python -m opsledger --port 8001` |

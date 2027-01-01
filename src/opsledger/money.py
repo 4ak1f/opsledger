@@ -4,14 +4,15 @@ import re
 from decimal import Decimal
 
 NUMBER = re.compile(
-    r"(?<![\w.,])-?(?:\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2}(?!\d)|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?<![\w.,])-?(?:\d{1,3}(?:\.\d{3}){1,3},\d{2}|\d{1,12},(?:\d{4}|\d{2})(?!\d)|\d{1,2}(?:,\d{2}){1,4},\d{3}(?:\.\d+)?"
+    r"|\d{1,3}(?:,\d{3}){1,3}(?:\.\d+)?|\d{1,12}(?:\.\d+)?)"
     r"(?![\w,]|\.\d)"
 )
 SYMBOLS = re.compile(r"^(?:[$€£₹]|Rs\.?|INR|USD|EUR|GBP)+|[€£₹]$", re.I)
 
 
 def to_decimal(text: str) -> Decimal:
-    if re.search(r",\d{2}$", text):
+    if re.search(r",(?:\d{2}|\d{4})$", text):
         return Decimal(text.replace(".", "").replace(",", "."))
     return Decimal(text.replace(",", ""))
 

@@ -84,7 +84,7 @@ def _quantity(found: list[tuple[Document, Item]]) -> Decimal:
 
 
 def compare(documents: list[Document]) -> list[Line]:
-    lines = _group(documents)
+    lines = _group(one_copy(documents)[0])
     skus = dict.fromkeys(sku for kind in ("po", "delivery", "invoice") for sku in lines[kind])
     rows = []
     for sku in skus:
@@ -195,10 +195,40 @@ def _suggest(sku: str, item: Item, lines: Grouped) -> Suggestion | None:
     return best
 
 
+def one_copy(documents: list[Document]) -> tuple[list[Document], list[Issue]]:
+    """A purchase order or delivery note uploaded twice under one number counts once.
+
+    Where the two differ, the later upload is taken to be the revised one. Invoices are left
+    as they are: a bill that arrives twice is the thing to catch.
+    """
+    latest: dict[tuple[str, str], int] = {}
+    issues = []
+    for position, document in enumerate(documents):
+        if document.kind == "invoice":
+            continue
+        key = (document.kind, document.number)
+        if key in latest:
+            earlier = documents[latest[key]]
+            label = "Purchase order" if document.kind == "po" else "Delivery note"
+            same = _content(earlier) == _content(document)
+            code = "DUPLICATE_COPY" if same else "CHANGED_COPY"
+            message = (f"{label} {document.number} was uploaded twice; counted once" if same else
+                       f"{label} {document.number} has two different versions; the later upload is used")
+            issues.append(Issue(code, f"{document.kind}-{document.number}", message, ()))
+        latest[key] = position
+    kept = [d for n, d in enumerate(documents) if d.kind == "invoice" or latest[(d.kind, d.number)] == n]
+    return kept, issues
+
+
+def _content(document: Document) -> list[tuple[str, Decimal, Decimal]]:
+    return sorted((i.sku, i.quantity, i.unit_price or ZERO) for i in document.items)
+
+
 def match(documents: list[Document], price_tolerance: Decimal = CENT) -> list[Issue]:
     """Compare all documents that share one PO number."""
+    documents, repeated = one_copy(documents)
     lines = _group(documents)
-    issues = [issue for document in documents for issue in _document_issues(document)]
+    issues = [issue for document in documents for issue in _document_issues(document)] + repeated
     present = {document.kind for document in documents}
     for kind, label in (("po", "purchase order"), ("delivery", "delivery note"), ("invoice", "invoice")):
         if kind not in present:

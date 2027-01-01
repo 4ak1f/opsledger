@@ -10,10 +10,12 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi import Path as InPath
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -32,6 +34,10 @@ STATIC = Path(__file__).parent / "static"
 DEMO = Path(__file__).parent / "demo"
 
 
+# An id the database can hold; anything larger is refused before it reaches a query.
+Id = Annotated[int, InPath(ge=0, le=2**63 - 1)]
+
+
 class Decision(BaseModel):
     issue: str
     decision: Literal["approve", "reject", "query"]
@@ -44,8 +50,8 @@ class Link(BaseModel):
 
 
 class Correction(BaseModel):
-    page: int = Field(ge=0)
-    line: int = Field(ge=0)
+    page: int = Field(ge=0, le=1_000_000)
+    line: int = Field(ge=0, le=1_000_000)
     action: Literal["item", "ignore", "undo", "total"]
     sku: str = Field(default="", max_length=200)
     description: str = Field(default="", max_length=500)
@@ -198,7 +204,7 @@ def create_app(
     async def upload(file: UploadFile) -> dict[str, str]:
         name, data = await received(file)
         try:
-            document = store.add(name, data)
+            document = await run_in_threadpool(store.add, name, data)
         except ExtractError as error:
             raise HTTPException(422, str(error)) from error
         return {"kind": document.kind, "number": document.number, "po": document.po_number}
@@ -211,31 +217,31 @@ def create_app(
         return {"id": job_id}
 
     @app.get("/api/jobs/{job_id}")
-    def job(job_id: int) -> dict[str, Any]:
+    def job(job_id: Id) -> dict[str, Any]:
         found = store.job(job_id)
         if not found:
             raise HTTPException(404, "No such job")
         return found
 
-    def stored(file_id: int) -> tuple[str, bytes]:
+    def stored(file_id: Id) -> tuple[str, bytes]:
         found = store.file(file_id)
         if not found:
             raise HTTPException(404, "No such file")
         return found
 
     @app.get("/api/files/{file_id}/lines")
-    def file_lines(file_id: int) -> dict[str, Any]:
+    def file_lines(file_id: Id) -> dict[str, Any]:
         return {"lines": pages.lines(*stored(file_id)), "corrections": store.corrections(file_id)}
 
     @app.get("/api/files/{file_id}/pages/{page}.png")
-    def page_picture(file_id: int, page: int) -> Response:
+    def page_picture(file_id: Id, page: Id) -> Response:
         found = pages.picture(*stored(file_id), page)
         if found is None:
             raise HTTPException(404, "No picture for this page")
         return Response(found, media_type="image/png")
 
     @app.post("/api/files/{file_id}/corrections")
-    def correct(file_id: int, body: Correction, request: Request) -> dict[str, bool]:
+    def correct(file_id: Id, body: Correction, request: Request) -> dict[str, bool]:
         name, data = stored(file_id)
         text = ""
         if body.action != "total":
@@ -265,13 +271,13 @@ def create_app(
         return {"saved": True}
 
     @app.patch("/api/files/{file_id}")
-    def set_supplier(file_id: int, body: Supplier) -> dict[str, bool]:
+    def set_supplier(file_id: Id, body: Supplier) -> dict[str, bool]:
         if not store.set_supplier(file_id, body.supplier):
             raise HTTPException(404, "No such file")
         return {"saved": True}
 
     @app.get("/api/files/{file_id}")
-    def original(file_id: int) -> Response:
+    def original(file_id: Id) -> Response:
         found = store.file(file_id)
         if not found:
             raise HTTPException(404, "No such file")
@@ -279,7 +285,7 @@ def create_app(
         return Response(found[1], media_type="application/octet-stream", headers=headers)
 
     @app.delete("/api/files/{file_id}")
-    def remove(file_id: int, request: Request) -> dict[str, bool]:
+    def remove(file_id: Id, request: Request) -> dict[str, bool]:
         # Removing a document removes its findings, so it needs the same authority as approving them.
         if request.state.role != "manager":
             raise HTTPException(403, "Only a manager can remove a document")

@@ -174,7 +174,7 @@ class Store:
         if not document.supplier and document.letterhead:
             known = {r["key"]: r["value"] for r in self.learned(kind="letterhead")}
             document = replace(document, supplier=known.get(document.letterhead, ""))
-        same = self._all(select(FILES.c.id).where(FILES.c.name == name, FILES.c.data == data))
+        same = self._all(select(FILES.c.id).where(FILES.c.data == data))
         if not same:
             self._change(insert(FILES).values(
                 po=document.po_number, name=name, data=data, supplier=document.supplier

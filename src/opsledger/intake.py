@@ -6,9 +6,10 @@ import time
 from email.message import Message
 from pathlib import Path
 
+from .reader import IMAGE_SUFFIXES
 from .store import Store
 
-KINDS = (".pdf", ".png", ".jpg", ".jpeg", ".txt")
+KINDS = (".pdf", ".txt", ".csv", *IMAGE_SUFFIXES)
 MAX_BYTES = 5 * 1024 * 1024
 SETTLED = 2.0  # a file changed more recently than this may still be being written
 

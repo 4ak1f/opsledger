@@ -16,6 +16,8 @@ const TITLES: Record<string, string> = {
   EXTRA_CHARGE: "Extra charge",
   DUPLICATE_INVOICE: "Invoice uploaded twice",
   POSSIBLE_DUPLICATE: "Possible duplicate invoice",
+  DUPLICATE_COPY: "Same document uploaded twice",
+  CHANGED_COPY: "Two versions of one document",
   TOTAL_MISMATCH: "Total does not add up",
   LINE_TOTAL: "Line amount does not add up",
   UNREAD_LINE: "Line could not be read",

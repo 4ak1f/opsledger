@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.17.0
+
+Hardened against bad and unusual input; see [docs/ROBUSTNESS.md](docs/ROBUSTNESS.md).
+
+- PDFs are read in a separate process with a time limit, so a damaged file cannot crash or freeze the program.
+- Reads CSV, TIFF, WEBP, BMP, Windows text encodings, sideways and upside-down scans and tagged phone photos.
+- Refuses credit notes, quotations and statements; counts a re-uploaded order once.
+- Much better on German e-invoices.
+
 ## 0.16.0
 
 Interface rebuilt.

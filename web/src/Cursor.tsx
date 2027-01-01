@@ -46,12 +46,15 @@ export function Cursor() {
     let timer = 0;
     const settle = () => {
       clearTimeout(timer);
+      clearInterval(gone);
       timer = window.setTimeout(() => { if (at) { at = document.elementFromPoint(x.get(), y.get()); read(); } }, 320);
     };
     const press = (down: boolean) => () => setState((s) => ({ ...s, down }));
     const down = press(true);
     const up = () => { press(false)(); settle(); };
     const leave = () => { at = null; setState((s) => ({ ...s, hidden: true })); };
+    // Whatever was under the pointer can be removed while it rests there.
+    const gone = window.setInterval(() => { if (at && !at.isConnected) settle(); }, 400);
     document.documentElement.classList.add("has-cursor");
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerdown", down);

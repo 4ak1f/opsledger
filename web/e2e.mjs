@@ -25,6 +25,9 @@ if (process.env.SHOTS) {
   await page.screenshot({ path: `${process.env.SHOTS}/source.png` });
 }
 await page.getByRole("button", { name: "Undo correction" }).click();
+// Wait for the undo to land, or the shortfall it restores may not be on screen yet.
+await page.getByRole("button", { name: "Undo correction" }).waitFor({ state: "detached" });
+await page.waitForLoadState("networkidle");
 await page.getByRole("button", { name: "Close" }).click();
 // Clicking an item on the match opens its finding; N and P step through them.
 await page.locator(".item-row", { hasText: "WSH-010" }).click();
